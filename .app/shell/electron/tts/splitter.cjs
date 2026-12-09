@@ -60,6 +60,8 @@ function phraseCut(buf, maxChars) {
   for (const re of [/[。?!ฯ๛.?!]\s*/g, /[,:;—…,]\s*/g, /\s+/g]) {
     let best = 0;
     for (const m of buf.matchAll(re)) {
+      // "10,000" · "3.5" · "12:30" = กลางตัวเลข ไม่ใช่ขอบวลี
+      if (/\d/.test(buf[m.index - 1] || '') && /\d/.test(buf[m.index + 1] || '')) continue;
       const end = m.index + m[0].length;
       if (end >= min && end < buf.length) best = end;
     }

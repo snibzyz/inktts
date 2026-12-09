@@ -165,3 +165,16 @@ describe('Bing เพดาน 200 ตัว', () => {
     expect(log[log.length - 1]).toBeLessThanOrEqual(100);
   });
 });
+
+describe('ตัวแบ่งไม่ตัดกลางตัวเลข', () => {
+  const { splitChars } = require('../tts/splitter.cjs');
+  it('"10,000,000" · "3.5" · "12:30" อยู่ในท่อนเดียว', () => {
+    const pad = 'ข้าเดินทางไกลมาหลายวัน '.repeat(6);
+    for (const num of ['10,000,000', '3.5', '12:30']) {
+      const line = `${'ข้าเดินทางไกลมาหลายวัน '.repeat(7)}${num}ตำลึงจึงจะครบ ${pad}`;
+      const parts = splitChars(line, 180);
+      expect(parts.some((p) => p.includes(num))).toBe(true);
+      for (const p of parts) expect(p.length).toBeLessThanOrEqual(180);
+    }
+  });
+});
