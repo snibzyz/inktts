@@ -122,3 +122,46 @@ describe('bing engine — fetchChunk ลองใหม่ในตัว + เ�
     expect(bing.DEFAULT_BATCH_SIZE * bing.DEFAULT_CONNECTIONS_PER_FILE).toBe(10);
   });
 });
+
+/** Bing รับข้อความแค่ 200 ตัว/คำขอ (วัด 09-12-2026 · 201+ = HTTP 413) — บรรทัดยาวเคยล้มทุกรอบ = งานช้า/ค้าง */
+describe('Bing เพดาน 200 ตัว', () => {
+  const { createBingClient, BING_MAX_CHARS } = require('../tts/bingTts.cjs');
+  const { buildSplitter } = require('../tts/runner.cjs');
+  const longLine = 'เผยซิ่วตื่นขึ้นมาท่ามกลางเสียงร้องไห้ของเด็ก ๆ เวียนหัวและปวดตุบ ๆ ทันใดนั้นข้างหูก็มีเสียงดังระงม '.repeat(8);
+
+  function fakeFetch(log, limit = BING_MAX_CHARS) {
+    return async (url, init) => {
+      if (String(url).includes('/translator')) {
+        return new Response('<div data-iid="translator.5023"></div>_G={IG:"IG1"};params_AbusePreventionHelper = [1,"tok",3600000]', { status: 200 });
+      }
+      const text = new URLSearchParams(init.body.toString()).get('ssml').replace(/<[^>]+>/g, '');
+      log.push(text.length);
+      if (text.length > limit) return new Response('too large', { status: 413 });
+      return new Response(Buffer.alloc(text.length * 80, 1), { status: 200, headers: { 'content-type': 'audio/mpeg' } });
+    };
+  }
+
+  it('runner ตัดท่อน Bing ไม่เกินเพดาน ที่ขอบวลี (ช่องว่าง)', () => {
+    const chunks = buildSplitter('bing', { linesPerChunk: 1 })(longLine);
+    expect(chunks.length).toBeGreaterThan(1);
+    for (const c of chunks) {
+      expect(c.length).toBeLessThanOrEqual(BING_MAX_CHARS);
+      expect(longLine).toContain(c + ' ');
+    }
+  });
+
+  it('ข้อความยาว → client แบ่งเองก่อนยิง ไม่โดน 413', async () => {
+    const log = [];
+    const buf = await createBingClient({ fetchImpl: fakeFetch(log) }).synth(longLine);
+    expect(log.length).toBeGreaterThan(1);
+    for (const n of log) expect(n).toBeLessThanOrEqual(BING_MAX_CHARS);
+    expect(buf.length).toBe(log.reduce((a, n) => a + n * 80, 0));
+  });
+
+  it('Bing ลดเพดานอีก → แบ่งครึ่งต่อจนผ่าน', async () => {
+    const log = [];
+    const buf = await createBingClient({ fetchImpl: fakeFetch(log, 100) }).synth(longLine.slice(0, 190));
+    expect(buf.length).toBeGreaterThan(0);
+    expect(log[log.length - 1]).toBeLessThanOrEqual(100);
+  });
+});

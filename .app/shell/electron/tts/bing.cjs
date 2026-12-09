@@ -8,7 +8,7 @@
 
 const fsp = require('node:fs/promises');
 const path = require('node:path');
-const { createBingClient, VOICE_DEFAULT } = require('./bingTts.cjs');
+const { createBingClient, VOICE_DEFAULT, BING_LINE_MAX_CHARS } = require('./bingTts.cjs');
 
 /** จำนวนครั้งที่ลองต่อท่อน (ภายใน 1 attempt ของ runner) */
 const BING_TRIES = 8;
@@ -103,4 +103,5 @@ module.exports = {
   DEFAULT_CONNECTIONS_PER_FILE,
   API_MAX_CONNECTIONS,
   splitMode: 'lines', // เสียงเดียวกับ Edge → splitter เดียวกัน
+  maxChunkChars: BING_LINE_MAX_CHARS, // Bing รับ ≤200 ตัว/คำขอ (เกิน = HTTP 413 · วัด 09-12-2026)
 };

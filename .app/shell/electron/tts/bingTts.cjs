@@ -7,6 +7,11 @@
 // ไม่ใช่ API ทางการ: key + token มาจากหน้า bing.com/translator — หมดอายุตามที่หน้าแจก
 // session ผูกกับ cookie + IP ที่ขอ → ใช้ session เดียวต่อ client
 // ใช้ global fetch ของ Node (Electron main / Node 20+) — ไม่ต้องพึ่ง undici แยก
+//
+// เพดานข้อความ 200 ตัว (วัด 09-12-2026: ≤200 ผ่าน · 201+ = HTTP 413 ทั้งไทย/อังกฤษ · เดิมรับ 900)
+// → บรรทัดยาวล้มทุกรอบ = งานช้า/ค้าง · แก้: runner ตัดท่อนที่ 180 + client แบ่งเองแล้วต่อ mp3 · ยังโดน 413 = แบ่งครึ่งต่อ
+
+const { splitChars } = require('./splitter.cjs');
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0';
 const PAGE_URL = 'https://www.bing.com/translator';
@@ -18,6 +23,12 @@ const SESSION_TIMEOUT_MS = 20000;
 const MIN_BYTES = 1500;
 /** 16 kHz 32 kbps ≈ 4000 bytes/วิ · ~0.07 วิ/ตัวอักษรไทย → ต่ำกว่า 60 bytes/ตัว = เสียงขาด/ว่าง */
 const MIN_BYTES_PER_CHAR = 60;
+/** เพดานของ Bing (นับข้อความหลัง escape) — เกิน = HTTP 413 ทันที */
+const BING_MAX_CHARS = 200;
+/** ขนาดท่อนที่ runner ตัดให้ Bing — เผื่อ escape (`&amp;` ฯลฯ) */
+const BING_LINE_MAX_CHARS = 180;
+/** ต่ำกว่านี้ไม่แบ่งต่อ (กันวนไม่จบถ้า Bing ลดเพดานอีก) */
+const BING_MIN_SPLIT_CHARS = 20;
 
 /** อักขระที่ XML 1.0 ห้าม (control chars ยกเว้น \t \n \r · U+FFFE/U+FFFF) */
 // eslint-disable-next-line no-control-regex
@@ -99,8 +110,30 @@ function createBingClient({ fetchImpl } = {}) {
     return sessionPromise;
   }
 
-  /** คืน Buffer mp3 · โยน error พร้อม status ให้ผู้เรียกตัดสิน retry */
-  async function synth(text, { voice = VOICE_DEFAULT, rate = '+0%', timeoutMs = 60000, signal } = {}) {
+  /** คืน Buffer mp3 · ข้อความเกินเพดาน = แบ่งแล้วต่อ mp3 (เฟรม CBR ต่อกันตรง ๆ ได้)
+   *  โยน error พร้อม status ให้ผู้เรียกตัดสิน retry */
+  async function synth(text, opts = {}) {
+    if (toSsmlText(text).length > BING_MAX_CHARS && text.length > BING_MIN_SPLIT_CHARS) {
+      return synthParts(splitChars(text, BING_LINE_MAX_CHARS), opts);
+    }
+    try {
+      return await synthOne(text, opts);
+    } catch (err) {
+      if (err.status !== 413 || text.length <= BING_MIN_SPLIT_CHARS) throw err;
+      return synthParts(splitChars(text, Math.ceil(text.length / 2)), opts);
+    }
+  }
+
+  async function synthParts(parts, opts) {
+    const bufs = [];
+    for (const part of parts) {
+      if (opts.signal?.aborted) throw new Error('bing: cancelled');
+      bufs.push(await synth(part, opts));
+    }
+    return Buffer.concat(bufs);
+  }
+
+  async function synthOne(text, { voice = VOICE_DEFAULT, rate = '+0%', timeoutMs = 60000, signal } = {}) {
     const s = await getSession(signal);
     const ssml = `<speak version='1.0' xml:lang='th-TH'><voice xml:lang='th-TH' name='${voice}'><prosody rate='${toProsodyRate(rate)}'>${toSsmlText(text)}</prosody></voice></speak>`;
     const body = new URLSearchParams({ ssml, token: s.token, key: s.key });
@@ -135,4 +168,6 @@ module.exports = {
   toProsodyRate,
   minBytesFor,
   VOICE_DEFAULT,
+  BING_MAX_CHARS,
+  BING_LINE_MAX_CHARS,
 };

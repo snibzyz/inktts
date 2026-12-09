@@ -27,7 +27,10 @@ function buildSplitter(serviceKey, opts) {
   const eng = ENGINES[serviceKey];
   if (eng.splitMode === 'lines') {
     const linesPerChunk = Number(opts.linesPerChunk ?? opts['lines-per-chunk'] ?? 1);
-    return (text) => splitLines(text, linesPerChunk);
+    // บริการที่มีเพดานต่อคำขอ (Bing 200 ตัว) → แตกท่อนที่ยาวเกินที่ขอบคำ ไม่ให้ล้มทุกรอบ
+    const max = eng.maxChunkChars;
+    if (!max) return (text) => splitLines(text, linesPerChunk);
+    return (text) => splitLines(text, linesPerChunk).flatMap((c) => (c.length > max ? splitChars(c, max) : [c]));
   }
   const chunkChars = Number(opts.chunkChars ?? opts['chunk-chars'] ?? 120);
   return (text) => splitChars(text, chunkChars);
@@ -479,4 +482,4 @@ class TTSJob {
   }
 }
 
-module.exports = { TTSJob, ENGINES };
+module.exports = { TTSJob, ENGINES, buildSplitter };

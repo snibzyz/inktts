@@ -54,6 +54,20 @@ function splitLines(text, linesPerChunk) {
   return merged;
 }
 
+/** ขอบวลีท้ายสุดใน buf (หลังเครื่องหมายจบประโยค/วรรคตอน หรือช่องว่าง) ที่อยู่เลย 40% ของเพดาน · ไม่มี = 0 */
+function phraseCut(buf, maxChars) {
+  const min = Math.floor(maxChars * 0.4);
+  for (const re of [/[。?!ฯ๛.?!]\s*/g, /[,:;—…,]\s*/g, /\s+/g]) {
+    let best = 0;
+    for (const m of buf.matchAll(re)) {
+      const end = m.index + m[0].length;
+      if (end >= min && end < buf.length) best = end;
+    }
+    if (best) return best;
+  }
+  return 0;
+}
+
 // Build chunks by accumulating words until we hit maxChars.
 // Each chunk ends at a word boundary — never mid-word/mid-cluster.
 function splitLongLineByWords(line, maxChars) {
@@ -76,8 +90,15 @@ function splitLongLineByWords(line, maxChars) {
       continue;
     }
     if (buf.length + w.length > maxChars && buf.trim().length > 0) {
-      out.push(buf.trim());
-      buf = '';
+      // ตัดที่ช่วงหายใจ (ช่องว่าง/เครื่องหมายวรรคตอน) ถ้ามีในช่วงหลังของท่อน — เสียงต่อเนื่องเป็นวลี ไม่ขาดกลางวลี
+      const cut = phraseCut(buf, maxChars);
+      if (cut > 0) {
+        out.push(buf.slice(0, cut).trim());
+        buf = buf.slice(cut).replace(/^\s+/, '');
+      } else {
+        out.push(buf.trim());
+        buf = '';
+      }
     }
     buf += w;
   }
