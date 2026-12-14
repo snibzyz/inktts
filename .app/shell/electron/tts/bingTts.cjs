@@ -172,4 +172,5 @@ module.exports = {
   VOICE_DEFAULT,
   BING_MAX_CHARS,
   BING_LINE_MAX_CHARS,
+  UA,
 };

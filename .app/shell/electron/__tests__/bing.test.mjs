@@ -9,11 +9,16 @@ import os from 'node:os';
 import path from 'node:path';
 
 const require = createRequire(import.meta.url);
-const { parseSessionPage, toSsmlText, toProsodyRate, minBytesFor } = require('../tts/bingTts.cjs');
+const { parseSessionPage, toSsmlText, toProsodyRate, minBytesFor, UA } = require('../tts/bingTts.cjs');
 const bing = require('../tts/bing.cjs');
 const { ENGINES } = require('../tts/runner.cjs');
 
 describe('bingTts — session จากหน้า translator', () => {
+  it('User-Agent ไม่ใช่ Edge (14-12-2026 Bing ตอบ 403 ทุกคำขอเมื่อมี Edg/)', () => {
+    expect(UA).toMatch(/Chrome\//);
+    expect(UA).not.toMatch(/Edg\//);
+  });
+
   it('แกะ IG / IID / key / token / อายุ', () => {
     const html = '<div data-iid="translator.5023"></div><script>_G={IG:"ABC123",x:1};var params_AbusePreventionHelper = [1759200000000,"tok_xyz",3600000];</script>';
     expect(parseSessionPage(html)).toEqual({ IG: 'ABC123', IID: 'translator.5023', key: '1759200000000', token: 'tok_xyz', ttlMs: 3600000 });
