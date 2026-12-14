@@ -13,7 +13,9 @@
 
 const { splitChars } = require('./splitter.cjs');
 
-const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0';
+// UA ต้องเป็น Chrome ห้ามมี "Edg/" — 14-12-2026 Bing ตอบ 403 ทุกคำขอ (tfettts + ttranslatev3) เมื่อ UA เป็น Edge
+// ทั้งเน็ตตรงและ Webshare 550 IP · UA Chrome/Firefox ผ่านปกติ (ช่อง Edge Read Aloud ยังต้องใช้ UA Edge — คนละไฟล์)
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36';
 const PAGE_URL = 'https://www.bing.com/translator';
 const TTS_URL = 'https://www.bing.com/tfettts';
 const VOICE_DEFAULT = 'th-TH-PremwadeeNeural';
