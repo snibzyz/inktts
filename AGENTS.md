@@ -14,6 +14,7 @@ Read these before any work, in this order:
 - Claude tool names in those files (Skill, Bash with run_in_background, TaskStop, Monitor, Agent) say what to do, not which tool to call. Use your own tools for the same result.
 - Do not copy rules into this file. Change them in the `.claude/` files, so every agent reads one source.
 - Reply to the owner (Pete) in Thai.
+- Pete switches between Claude and Antigravity from day to day, so the other agent may have done the last task. Before you continue work, read `git log` of this folder and today's daily work log (path and template in `C:/Users/Peteishere/.claude/CLAUDE.md`). When the task ends, write the daily log entry the same way and put `Antigravity` (or your agent name) in its heading.
 - If anything below this block disagrees with `.claude/CLAUDE.md`, `.claude/CLAUDE.md` wins.
 
 ## Memory (shared with Claude)
