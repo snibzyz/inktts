@@ -2,10 +2,15 @@ import { useState } from 'react';
 import { useStore } from '@/state/store';
 import { cn } from '@/ui/cn';
 
+/** Mac: อัปเดตเลย = โปรแกรมเปิด Terminal รันคำสั่งนี้ให้ (electron/inkosUpdate.cjs) · คัดลอกไปวางเองก็ได้ */
+const MAC_UPDATE_COMMAND = 'curl -fsSL https://os.inkrealm.co/install/inktts.sh | bash';
+const IS_MAC = typeof navigator !== 'undefined' && /Mac/i.test(navigator.userAgent);
+
 export function UpdateBanner() {
   const update = useStore((s) => s.update);
   const setUpdate = useStore((s) => s.setUpdate);
   const [hidden, setHidden] = useState(false);
+  const [copied, setCopied] = useState(false);
 
   if (hidden || !update.available) return null;
 
@@ -17,7 +22,7 @@ export function UpdateBanner() {
 
   const onApply = async () => {
     const r = await window.inktts.app.applyUpdate();
-    if (!r.ok) setUpdate({ ready: false, error: r.error || 'อัพเดตล้มเหลว' });
+    if (!r.ok) setUpdate({ ready: false, error: r.error || 'อัปเดตล้มเหลว' });
   };
   const onOpenRelease = () => {
     if (update.releaseUrl) window.inktts.fs.openExternal(update.releaseUrl);
@@ -35,9 +40,9 @@ export function UpdateBanner() {
         : 'codicon-arrow-circle-up';
 
   const headline = isError
-    ? 'อัพเดตไม่สำเร็จ'
+    ? 'อัปเดตไม่สำเร็จ'
     : isReady
-      ? (mode === 'portable' ? 'อัพเดตพร้อมใช้งาน — กดรีสตาร์ท' : 'อัพเดตพร้อมแล้ว')
+      ? (IS_MAC ? 'มีเวอร์ชันใหม่พร้อมติดตั้ง' : mode === 'portable' ? 'อัปเดตพร้อมใช้งาน — กดรีสตาร์ท' : 'อัปเดตพร้อมแล้ว')
       : isDownloading
         ? 'กำลังดาวน์โหลดเวอร์ชันใหม่'
         : (mode === 'manual' ? 'มีเวอร์ชันใหม่' : 'พบเวอร์ชันใหม่');
@@ -45,7 +50,9 @@ export function UpdateBanner() {
   const subline = isError
     ? update.error
     : isReady
-      ? 'ไฟล์พร้อมแล้ว — รีสตาร์ทเพื่อใช้เวอร์ชันใหม่ (หรือปิดแอพแล้วเปิดใหม่)'
+      ? (IS_MAC
+        ? 'กดอัปเดตเลย โปรแกรมเปิด Terminal ติดตั้งรุ่นใหม่ให้ หรือคัดลอกคำสั่งไปวางใน Terminal เอง'
+        : 'ไฟล์พร้อมแล้ว — รีสตาร์ทเพื่อใช้เวอร์ชันใหม่ (หรือปิดแอพแล้วเปิดใหม่)')
       : isDownloading
         ? `${percent}%`
         : (mode === 'manual'
@@ -67,6 +74,13 @@ export function UpdateBanner() {
 
   const canApply = mode === 'portable' && isReady;
   const canManualDownload = mode === 'manual' && !!update.downloadUrl;
+  const canCopy = IS_MAC && canApply;
+  const onCopy = () => {
+    void navigator.clipboard.writeText(MAC_UPDATE_COMMAND).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    });
+  };
 
   return (
     <div
@@ -167,6 +181,16 @@ export function UpdateBanner() {
             ดาวน์โหลดเอง
           </button>
         ) : null}
+        {canCopy ? (
+          <button
+            type="button"
+            onClick={onCopy}
+            className="inline-flex h-7 items-center gap-1 rounded-sm px-2.5 text-[12px] font-medium text-vscode-fg hover:text-vscode-fg-bright hover:bg-vscode-list-hover transition-colors"
+          >
+            <i className={cn('codicon text-[12px]', copied ? 'codicon-check' : 'codicon-copy')} />
+            {copied ? 'คัดลอกแล้ว' : 'คัดลอกคำสั่ง'}
+          </button>
+        ) : null}
         {canApply ? (
           <button
             type="button"
@@ -178,18 +202,16 @@ export function UpdateBanner() {
               'focus:outline-none focus-visible:ring-2 focus-visible:ring-vscode-focus',
             )}
           >
-            <i className="codicon codicon-debug-restart text-[12px] transition-transform group-hover:-translate-y-px" />
-            รีสตาร์ทเดี๋ยวนี้
+            <i className={cn('codicon text-[12px] transition-transform group-hover:-translate-y-px', IS_MAC ? 'codicon-rocket' : 'codicon-debug-restart')} />
+            {IS_MAC ? 'อัปเดตเลย' : 'รีสตาร์ทเดี๋ยวนี้'}
           </button>
         ) : null}
         <button
           type="button"
           onClick={() => setHidden(true)}
-          title="ซ่อน"
-          aria-label="ซ่อน"
-          className="inline-flex h-7 w-7 items-center justify-center rounded-sm text-vscode-fg-dim hover:text-vscode-fg-bright hover:bg-vscode-list-hover transition-colors"
+          className="inline-flex h-7 items-center rounded-sm px-2.5 text-[12px] font-medium text-vscode-fg-dim hover:text-vscode-fg-bright hover:bg-vscode-list-hover transition-colors"
         >
-          <i className="codicon codicon-close text-[13px]" />
+          ทีหลัง
         </button>
       </div>
     </div>

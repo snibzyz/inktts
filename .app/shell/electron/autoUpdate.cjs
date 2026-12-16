@@ -45,6 +45,8 @@ async function checkMacOnce(mainWindow) {
       releaseUrl: result.releaseUrl,
       releaseDate: result.releaseDate,
     });
+    // Mac: กดอัปเดตแล้วเปิด Terminal รันคำสั่งของ INKOS ไม่ต้องโหลดล่วงหน้า → ปุ่มอัปเดตขึ้นทันที
+    mainWindow.webContents.send('app:updateDownloaded', { mode: 'portable', version: result.latest });
   }
 }
 
