@@ -23,6 +23,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawn, execFileSync } = require('node:child_process');
 const { createLogger } = require('./helpers/logger.cjs');
+const { checkInkosUpdate, openMacUpdateTerminal } = require('./inkosUpdate.cjs');
+
+// id ของโปรแกรมนี้บน INKOS (os.inkrealm.co)
+const INKOS_PROGRAM = 'inktts';
 
 const log = createLogger('macUpdate');
 
@@ -174,12 +178,14 @@ async function checkForUpdates() {
     }
     const downloadUrl = `${getUpdateBaseUrl()}${archZipName}`;
 
-    log.info('checked', { latest, current, available, arch, archZipName });
+    // รุ่นล่าสุดถามจาก INKOS ก่อน (ทุกโปรแกรม sync INKOS, Pete 16 ธ.ค. 2569) ถามไม่ได้ = ใช้ latest-mac.yml เหมือนเดิม
+    const inkos = await checkInkosUpdate(INKOS_PROGRAM, current);
+    log.info('checked', { latest, current, available, arch, archZipName , inkos });
     return {
-      available,
-      latest,
+      available: inkos ? inkos.available : available,
+      latest: inkos ? inkos.latest : latest,
       current,
-      releaseDate,
+      releaseDate: (inkos && inkos.releaseDate) || releaseDate,
       downloadUrl,
       releaseUrl: RELEASES_URL,
       releasesUrl: RELEASES_URL,
@@ -193,6 +199,19 @@ async function checkForUpdates() {
 async function downloadAndApply(downloadUrl, version, mainWindow) {
   if (!isMacPackaged()) {
     throw new Error('mac apply only works in packaged mac build');
+  }
+
+  // กดอัปเดต = เปิด Terminal รันคำสั่งติดตั้งของ INKOS แล้วปิดโปรแกรม (Pete 16 ธ.ค. 2569 “กดปุ่มแล้วจะเปิด terminal update ให้เอง” “ให้ทุกแอปเลย”)
+  // เปิด Terminal ไม่ได้ = อัปเดตในโปรแกรมแบบเดิมข้างล่าง
+  try {
+    if (mainWindow && mainWindow.webContents) {
+      mainWindow.webContents.send('app:updateDownloaded', { mode: 'portable', version });
+    }
+    openMacUpdateTerminal(INKOS_PROGRAM);
+    log.info('opened terminal update', { program: INKOS_PROGRAM, version });
+    return;
+  } catch (err) {
+    log.warn('terminal update failed, falling back to in-app update', { error: err && err.message });
   }
 
   const installedApp = getInstalledAppBundle();
