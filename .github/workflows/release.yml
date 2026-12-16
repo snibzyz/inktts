@@ -140,7 +140,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   # Mac: ใช้ macos-latest (arm64 — Intel runners ถูก deprecate)
-  # ทั้ง 2 arch — cross-build x64 ด้วย npm_config_arch=x64 ก่อน install
+  # Mac = arm64 อย่างเดียว (เลิก build Intel 16 ธ.ค. 2569 ประหยัดค่า build)
   # → ffmpeg-static install.js อ่าน env นี้แล้วโหลด binary ตามที่กำหนด
   package-mac:
     name: Package macOS dmg (${{ matrix.arch }})
@@ -148,7 +148,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - arch: x64
           - arch: arm64
     runs-on: macos-latest
     steps:
