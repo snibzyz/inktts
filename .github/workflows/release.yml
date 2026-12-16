@@ -224,11 +224,12 @@ jobs:
         working-directory: .app/shell
         run: pnpm build
 
-      - name: Package macOS dmg (unsigned)
+      # dmg = ติดตั้ง, zip = Mac พกพา + ตัวอัปเดตในโปรแกรม (latest-mac.yml) — ทุกโปรแกรมมี 4 ไฟล์: Windows, Windows พกพา, Mac, Mac พกพา (Pete 16 ธ.ค. 2569)
+      - name: Package macOS dmg + zip (unsigned)
         working-directory: .app/shell
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: pnpm exec electron-builder --mac dmg --${{ matrix.arch }} --publish never
+        run: pnpm exec electron-builder --mac dmg zip --${{ matrix.arch }} --publish never
 
       - name: Verify ffmpeg actually embedded in packaged .app
         shell: bash
@@ -263,5 +264,7 @@ jobs:
           prerelease: false
           files: |
             .app/shell/release/INKTTS-*.dmg
+            .app/shell/release/INKTTS-*.zip
+            .app/shell/release/latest-mac.yml
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
