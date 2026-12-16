@@ -125,7 +125,7 @@ export function UpdateBanner() {
             ) : null}
             {update.releaseDate ? (
               <span className="text-[11px] text-vscode-fg-dim shrink-0">
-                · ออก {formatDate(update.releaseDate)}
+                ออก {formatDate(update.releaseDate)}
               </span>
             ) : null}
             {update.current ? (
