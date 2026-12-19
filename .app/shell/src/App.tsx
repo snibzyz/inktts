@@ -35,8 +35,8 @@ export function App() {
     const offQLog = window.inktts.queue.onLog((evt) => useQueueStore.getState().appendLog(evt));
     const offQNotice = window.inktts.queue.onNotice((n) => {
       // ช่องทาง toast เดียวที่มีคือ Error Toast — ใช้แจ้งเตือน throttle/retry/ล้มเหลว
-      if (n.kind === 'throttle') reportError({ source: 'คิว · จำกัดเรท', message: n.message });
-      else if (n.kind === 'retry') reportError({ source: 'คิว · ลองใหม่อัตโนมัติ', message: n.message });
+      if (n.kind === 'throttle') reportError({ source: 'คิว: จำกัดเรท', message: n.message });
+      else if (n.kind === 'retry') reportError({ source: 'คิว: ลองใหม่อัตโนมัติ', message: n.message });
       else if (n.kind === 'failed' || n.kind === 'done-with-errors') reportError({ source: 'คิว', message: n.message });
       // 'done' (สำเร็จ) → ไม่ต้อง toast เห็นในหน้าคิวแล้ว
     });

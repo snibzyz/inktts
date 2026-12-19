@@ -34,9 +34,9 @@ function defaultFieldValues(service: ServiceKey): Record<string, any> {
 const emptyForm = (): FormState => ({
   editingId: null,
   name: '',
-  service: 'edge',
-  presetIdx: 0,
-  fieldValues: defaultFieldValues('edge'),
+  service: 'bing',
+  presetIdx: getService('bing').defaultPreset,
+  fieldValues: defaultFieldValues('bing'),
   inputDir: '',
   inputFiles: [],
   outputDir: '',
@@ -244,9 +244,9 @@ export function QueuePanel() {
             <div className="flex-1" />
             <div className="text-[11.5px] text-vscode-fg-dim flex items-center gap-2 tabular-nums">
               <span>ทั้งหมด {items.length} เรื่อง</span>
-              {summary.by.running ? <span className="text-vscode-focus">· กำลังแปลง {summary.by.running}</span> : null}
-              {summary.by.queued ? <span>· รอคิว {summary.by.queued}</span> : null}
-              {summary.by.done ? <span className="text-vscode-success">· เสร็จ {summary.by.done}</span> : null}
+              {summary.by.running ? <span className="text-vscode-focus">กำลังแปลง {summary.by.running}</span> : null}
+              {summary.by.queued ? <span>รอคิว {summary.by.queued}</span> : null}
+              {summary.by.done ? <span className="text-vscode-success">เสร็จ {summary.by.done}</span> : null}
               <span className="inline-flex items-center gap-1" title="เวลารวมที่ใช้ไปทุกเรื่อง">
                 <Codicon name="clock" size={12} /> รวม <span className="font-mono text-vscode-fg">{formatClock(summary.totalElapsed)}</span>
               </span>

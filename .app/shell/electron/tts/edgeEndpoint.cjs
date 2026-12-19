@@ -16,6 +16,12 @@ const { generateSecMsGecV2 } = require('./edgeSecMsGec.cjs');
 const EDGE_TTS_WSS_URL = 'wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1';
 const SEC_MS_GEC_VERSION = '2-143.0.3650.75';
 
+// ค่าจาก INKOS (null = ใช้ค่าในตัว) — ตั้งตอนเริ่มแต่ละคำขอ ทุกท่อนของงานเดียวกันได้ค่าเดียวกัน
+let override = null;
+function setEdgeEndpointConfig(channelConfig) {
+  override = channelConfig || null;
+}
+
 // แทน static getSynthUrl ของ class (idempotent)
 function pointMsEdgeTTSEndpoint(MsEdgeTTS) {
   if (typeof MsEdgeTTS !== 'function' || MsEdgeTTS.__inkEndpoint) return MsEdgeTTS;
@@ -23,11 +29,11 @@ function pointMsEdgeTTSEndpoint(MsEdgeTTS) {
   MsEdgeTTS.__inkEndpoint = true;
   MsEdgeTTS.getSynthUrl = async function getSynthUrl() {
     const token = MsEdgeTTS.TRUSTED_CLIENT_TOKEN;
-    return `${EDGE_TTS_WSS_URL}?TrustedClientToken=${token}`
-      + `&Sec-MS-GEC=${generateSecMsGecV2(Date.now() / 1000, token)}&Sec-MS-GEC-Version=${SEC_MS_GEC_VERSION}`
+    return `${override?.wss_url || EDGE_TTS_WSS_URL}?TrustedClientToken=${token}`
+      + `&Sec-MS-GEC=${generateSecMsGecV2(Date.now() / 1000, token)}&Sec-MS-GEC-Version=${override?.gec_version || SEC_MS_GEC_VERSION}`
       + `&ConnectionId=${MsEdgeTTS.generateUUID()}`;
   };
   return MsEdgeTTS;
 }
 
-module.exports = { pointMsEdgeTTSEndpoint, EDGE_TTS_WSS_URL, SEC_MS_GEC_VERSION };
+module.exports = { pointMsEdgeTTSEndpoint, setEdgeEndpointConfig, EDGE_TTS_WSS_URL, SEC_MS_GEC_VERSION };

@@ -249,7 +249,7 @@ async function launch(item) {
   item.endedAt = null;
   item.progress = { done: 0, fail: 0, total: files.length, current: null };
   setStatus(item, 'running');
-  logItem(item, 'info', `เริ่มเรื่อง "${item.name}" — ${files.length} ไฟล์ (${item.service})${item.retryCount ? ` · ลองใหม่รอบ ${item.retryCount}` : ''}`);
+  logItem(item, 'info', `เริ่มเรื่อง "${item.name}" — ${files.length} ไฟล์ (${item.service})${item.retryCount ? `, ลองใหม่รอบ ${item.retryCount}` : ''}`);
 
   const job = new TTSJob({
     jobId,
@@ -358,7 +358,7 @@ function addItem(input) {
   const item = {
     id,
     name: String(input?.name || 'เรื่องใหม่').trim() || 'เรื่องใหม่',
-    service: input?.service || 'edge',
+    service: input?.service || 'bing',
     presetIdx: Number(input?.presetIdx) || 0,
     fieldValues: input?.fieldValues || {},
     runOptions: input?.runOptions || {},

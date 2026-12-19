@@ -37,8 +37,8 @@ export interface ServiceDef {
   name: string;
   title: string;
   subtitle: string;
-  /** แสดงป้าย "ใหม่" ที่ sidebar / หัวหน้าบริการ */
-  isNew?: boolean;
+  /** แสดงป้าย "แนะนำ" ที่ sidebar / หัวหน้าบริการ */
+  recommended?: boolean;
   outputSubdir: string;
   maxTotal: number;
   presets: PresetDef[];

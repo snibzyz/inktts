@@ -138,7 +138,7 @@ function initialServiceState(presetIdx: number, presetBatch: number, presetConn:
 }
 
 export const useStore = create<AppState>((set, get) => ({
-  view: 'edge',
+  view: 'bing',
   setView: (v) => set({ view: v }),
   appRoot: '',
   inputDir: '',

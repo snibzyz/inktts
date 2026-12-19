@@ -182,7 +182,7 @@ export function SettingsPanel() {
         <Codicon name="gear" size={26} className="text-vscode-focus mt-1" />
         <div>
           <div className="text-[20px] font-semibold text-vscode-fg-bright leading-tight">ตั้งค่า</div>
-          <div className="text-[13px] text-vscode-fg-dim mt-1">โฟลเดอร์ทำงาน · เวอร์ชัน · อัปเดต</div>
+          <div className="text-[13px] text-vscode-fg-dim mt-1">โฟลเดอร์ทำงาน เวอร์ชัน และอัปเดต</div>
         </div>
       </header>
 
@@ -244,7 +244,7 @@ export function SettingsPanel() {
           </div>
           <div className="text-[12px] text-vscode-fg-dim flex items-start gap-2">
             <Codicon name="info" size={14} className="mt-0.5" />
-            <span>การตรวจหาอัปเดตอัตโนมัติทำงานเฉพาะรุ่น portable บน Windows · ในโหมดพัฒนาจะไม่ตรวจ</span>
+            <span>โปรแกรมตรวจหาอัปเดตเองทุก 30 นาที</span>
           </div>
         </AppCard>
 
@@ -439,7 +439,7 @@ function FolderRow({
           ) : (
             <>
               <Codicon name="info" size={11} />
-              <span>ค่าเริ่มต้น (ข้าง .exe หรือ workspace ของ dev)</span>
+              <span>ค่าเริ่มต้น (โฟลเดอร์ของโปรแกรม)</span>
             </>
           )}
         </div>

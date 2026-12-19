@@ -101,6 +101,9 @@ INKTTS/
 - splitter แบบบรรทัดเหมือน Edge · คุณภาพ mp3 16 kHz 32 kbps · จาก IP เดียว ~10 พร้อมกันไม่เจอ error, ~40 เจอ HTTP 500 ~11% → พรีเซตเริ่มต้น index 1 = 10 · "เร็ว" = 24
 - ไม่ใช่ API ทางการ — ถ้าหน้า translator เปลี่ยน `parseSessionPage` จะคืน null → error "เปิด session ไม่ได้"
 
+**ค่าช่องเสียงจาก INKOS** (`helpers/voiceRemoteConfig.cjs` ไฟล์เดียวกับ INKIDEA แก้ที่ INKIDEA ก่อน) — `GET os.inkrealm.co/api/v1/voice_config`: เปิดปิดช่อง ที่อยู่ User-Agent จำนวนตัวอักษร อ่านครั้งเดียวตอนเริ่มงาน ช่องที่ปิดไปช่องที่ใช้เสียงเดิมก่อน ล้มติดกัน 3 ท่อนถามใหม่ทันที ดึงไม่ได้ = ค่าในตัว
+**ค่าเริ่มต้น = Bing** (Pete 19 ธ.ค. 69 "default ทุกโปรแกรมก็กลายเป็น bing") เพราะ Edge Premwadee ตอบไฟล์ว่าง 60 ถึง 80% คนที่เคยเปิดโปรแกรมแล้วอยู่ช่องเดิม
+
 **Common** — chunks เป็น .mp3 → ffmpeg concat → .m4a (AAC 128k)
 
 **Runner** (`runner.cjs`):
@@ -125,8 +128,8 @@ INKTTS/
 Release ทุกตัว ship **ทั้ง NSIS Setup + Portable** (เหมือน INKCRAW/INKIDEA) ใน `portableUpdate.cjs`
 ตรวจจับโหมดด้วย `getWinMode()`: `portable` (มี `PORTABLE_EXECUTABLE_FILE`) / `installed` (NSIS, `app.isPackaged` แต่ไม่ใช่ portable)
 
-1. ทุก 30 นาที (และ 5 วิหลังเปิดแอพ) ดึง GitHub `releases/latest` API
-2. ถ้า `tag_name` ใหม่กว่า `app.getVersion()` → emit `app:updateAvailable` + silent stage ไฟล์ตามโหมด:
+1. ทุก 30 นาที (และ 5 วิหลังเปิดแอพ) ถาม INKOS `/api/v1/program_releases?program=inktts` (`helpers/signedUpdate.cjs`) รับเฉพาะรุ่นที่ Pete เซ็นรับรองไฟล์แล้ว ปล่อยรุ่นแล้วต้องเซ็นทันทีด้วย `INKOS/scripts/sign-program-release.mjs --program inktts --version X.Y.Z --upload`
+2. ถ้ามีรุ่นใหม่ที่เซ็นแล้ว → emit `app:updateAvailable` + silent stage ไฟล์ตามโหมด:
    - portable → `INKTTS-Portable-<v>.exe`
    - installed → `INKTTS-Setup-<v>.exe`
 3. stage เสร็จ → emit `app:updateDownloaded` → UI แสดงปุ่ม "รีสตาร์ทเดี๋ยวนี้" (mode='portable' = auto ทั้งคู่)
@@ -136,9 +139,9 @@ Release ทุกตัว ship **ทั้ง NSIS Setup + Portable** (เห�
 5. แอพปัจจุบัน `app.quit()`
 
 > Mac (ad-hoc signed) → `macUpdate.cjs` manual zip swap (Squirrel.Mac ต้องการ Developer ID)
-> `canAutoApply()` = portable หรือ installed · ขนาดไฟล์ stage ต้อง ≥ `MIN_PORTABLE_SIZE` (30MB) กันไฟล์ truncated
+> `canAutoApply()` = portable หรือ installed · ไฟล์ stage ต้องตรงกับใบรับรอง (ขนาด + SHA-256) ตรวจหลังโหลดและก่อนติดตั้ง
 
-repo info: `process.env.INKTTS_REPO` หรือ default `snibzyz/inktts`
+โน้ตรุ่น = `docs/release-notes-vX.Y.Z.md` (workflow ใช้ไฟล์นี้เป็นเนื้อหน้า Release)
 
 ## 7. Workflow
 

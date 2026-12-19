@@ -82,7 +82,6 @@ function ToastCard({
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-2 text-[11px] text-vscode-muted mb-0.5">
           <span className="font-medium text-vscode-fg-dim">{entry.source}</span>
-          <span>·</span>
           <span>{new Date(entry.ts).toLocaleTimeString()}</span>
         </div>
         <div className="text-[12px] text-vscode-fg break-words leading-snug">
@@ -104,7 +103,7 @@ function ToastCard({
             type="button"
             onClick={onCopy}
             className={cn(
-              'inline-flex items-center gap-1 h-6 px-2 rounded-sm text-[10px] font-medium border',
+              'inline-flex items-center gap-1 min-h-6 px-2 py-0.5 leading-[1.6] rounded-sm text-[10px] font-medium border',
               copied
                 ? 'border-vscode-success/40 text-vscode-success bg-vscode-success/10'
                 : 'border-vscode-border text-vscode-fg-dim hover:text-vscode-fg-bright hover:bg-vscode-list-hover',
@@ -116,7 +115,7 @@ function ToastCard({
           <button
             type="button"
             onClick={onOpenInbox}
-            className="inline-flex items-center gap-1 h-6 px-2 rounded-sm text-[10px] font-medium border border-vscode-border text-vscode-fg-dim hover:text-vscode-fg-bright hover:bg-vscode-list-hover"
+            className="inline-flex items-center gap-1 min-h-6 px-2 py-0.5 leading-[1.6] rounded-sm text-[10px] font-medium border border-vscode-border text-vscode-fg-dim hover:text-vscode-fg-bright hover:bg-vscode-list-hover"
           >
             <Codicon name="inbox" size={10} />
             ดูทั้งหมด

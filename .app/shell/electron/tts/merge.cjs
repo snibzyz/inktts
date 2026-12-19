@@ -76,7 +76,7 @@ async function mergeGroups({ srcDir, dstDir, outPrefix, prefix, start, end, grou
 
   // เลขตอนในชื่อไฟล์ผลลัพธ์: pad>0 → เติมศูนย์ให้ครบ N หลัก · pad<=0 → ไม่เติม (เลขดิบ)
   const padNum = pad > 0 ? (n) => String(n).padStart(pad, '0') : (n) => String(n);
-  log('info', `พบ ${files.length} ไฟล์ — จะรวม ${selected.length} ไฟล์ กลุ่มละ ${group} ตอน · เลขตอน ${pad > 0 ? pad + ' หลัก' : 'ไม่เติมศูนย์'}`);
+  log('info', `พบ ${files.length} ไฟล์ — จะรวม ${selected.length} ไฟล์ กลุ่มละ ${group} ตอน, เลขตอน ${pad > 0 ? pad + ' หลัก' : 'ไม่เติมศูนย์'}`);
 
   let totalGroups = 0;
   let failed = 0;
@@ -100,7 +100,7 @@ async function mergeGroups({ srcDir, dstDir, outPrefix, prefix, start, end, grou
         reencoded = true;
         const why = plan.reason === 'mixed-spec' ? 'สเปกไฟล์ไม่ตรงกัน' : 'ไฟล์ต้นทางเกินมาตรฐานเว็บ';
         const p = plan.sample && plan.sample.probe;
-        log('info', `${outName}: ${why}${p ? ` (${plan.sample.file} ${p.kbps ?? '?'} kbps · ${p.sampleRate} Hz · ${p.channels === 1 ? 'โมโน' : 'สเตอริโอ'})` : ''} → ย่อเป็น ${EXPORT_KBPS} kbps`);
+        log('info', `${outName}: ${why}${p ? ` (${plan.sample.file} ${p.kbps ?? '?'} kbps, ${p.sampleRate} Hz, ${p.channels === 1 ? 'โมโน' : 'สเตอริโอ'})` : ''} → ย่อเป็น ${EXPORT_KBPS} kbps`);
         result = await ffmpegConcat(groupFiles, listPath, outPath, ext, 1.0, { reencode: true });
       }
     } catch (err) {
@@ -109,7 +109,7 @@ async function mergeGroups({ srcDir, dstDir, outPrefix, prefix, start, end, grou
       try { fs.unlinkSync(listPath); } catch { /* noop */ }
     }
     if (result.ok) {
-      log('ok', `${outName} (${chunk.length} files${reencoded ? ` · ย่อเป็น ${EXPORT_KBPS} kbps` : ''})`);
+      log('ok', `${outName} (${chunk.length} files${reencoded ? `, ย่อเป็น ${EXPORT_KBPS} kbps` : ''})`);
       totalGroups += 1;
     } else {
       log('error', `${outName} failed — ${result.error}`);

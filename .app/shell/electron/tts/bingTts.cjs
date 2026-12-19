@@ -12,6 +12,7 @@
 // → บรรทัดยาวล้มทุกรอบ = งานช้า/ค้าง · แก้: runner ตัดท่อนที่ 180 + client แบ่งเองแล้วต่อ mp3 · ยังโดน 413 = แบ่งครึ่งต่อ
 
 const { splitChars } = require('./splitter.cjs');
+const { getChannelConfig, resolveSafeMaxChars } = require('../helpers/voiceRemoteConfig.cjs');
 
 // UA ต้องเป็น Chrome ห้ามมี "Edg/" — 14-12-2026 Bing ตอบ 403 ทุกคำขอ (tfettts + ttranslatev3) เมื่อ UA เป็น Edge
 // ทั้งเน็ตตรงและ Webshare 550 IP · UA Chrome/Firefox ผ่านปกติ (ช่อง Edge Read Aloud ยังต้องใช้ UA Edge — คนละไฟล์)
@@ -83,8 +84,22 @@ function parseSessionPage(html) {
   return { IG, IID, key: m[1], token: m[2], ttlMs: Number(m[3]) || 3600000 };
 }
 
+/** ค่าช่อง Bing: ค่าจาก INKOS ถ้ามี ไม่มีใช้ค่าในตัว · จำนวนตัวอักษรไม่เกินเพดานในตัว */
+function resolveBingSettings(channelConfig) {
+  const ch = channelConfig || getChannelConfig('bing');
+  const maxChars = resolveSafeMaxChars(ch.max_chars, BING_MAX_CHARS);
+  return {
+    ua: ch.user_agent || UA,
+    pageUrl: ch.page_url || PAGE_URL,
+    ttsUrl: ch.tts_url || TTS_URL,
+    maxChars,
+    lineMaxChars: Math.min(BING_LINE_MAX_CHARS, Math.max(BING_MIN_SPLIT_CHARS, maxChars - 20)),
+  };
+}
+
 /** client 1 session — ขอใหม่เมื่อหมดอายุ หรือโดนปฏิเสธ (401/403/429) */
-function createBingClient({ fetchImpl } = {}) {
+function createBingClient({ fetchImpl, settings } = {}) {
+  const cfg = settings || resolveBingSettings();
   const doFetch = fetchImpl || globalThis.fetch;
   let session = null;
   let sessionPromise = null;
@@ -93,7 +108,7 @@ function createBingClient({ fetchImpl } = {}) {
   async function openSession(signal) {
     const to = withTimeout(SESSION_TIMEOUT_MS, signal);
     try {
-      const r = await doFetch(PAGE_URL, { headers: { 'User-Agent': UA }, signal: to.signal });
+      const r = await doFetch(cfg.pageUrl, { headers: { 'User-Agent': cfg.ua }, signal: to.signal });
       const html = await r.text();
       const parsed = parseSessionPage(html);
       if (!parsed) throw new Error(`bing: เปิด session ไม่ได้ (HTTP ${r.status})`);
@@ -115,8 +130,8 @@ function createBingClient({ fetchImpl } = {}) {
   /** คืน Buffer mp3 · ข้อความเกินเพดาน = แบ่งแล้วต่อ mp3 (เฟรม CBR ต่อกันตรง ๆ ได้)
    *  โยน error พร้อม status ให้ผู้เรียกตัดสิน retry */
   async function synth(text, opts = {}) {
-    if (toSsmlText(text).length > BING_MAX_CHARS && text.length > BING_MIN_SPLIT_CHARS) {
-      return synthParts(splitChars(text, BING_LINE_MAX_CHARS), opts);
+    if (toSsmlText(text).length > cfg.maxChars && text.length > BING_MIN_SPLIT_CHARS) {
+      return synthParts(splitChars(text, cfg.lineMaxChars), opts);
     }
     try {
       return await synthOne(text, opts);
@@ -141,9 +156,9 @@ function createBingClient({ fetchImpl } = {}) {
     const body = new URLSearchParams({ ssml, token: s.token, key: s.key });
     const to = withTimeout(timeoutMs, signal);
     try {
-      const r = await doFetch(`${TTS_URL}?isVertical=1&IG=${s.IG}&IID=${s.IID}.${seq++}`, {
+      const r = await doFetch(`${cfg.ttsUrl}?isVertical=1&IG=${s.IG}&IID=${s.IID}.${seq++}`, {
         method: 'POST',
-        headers: { 'User-Agent': UA, 'Content-Type': 'application/x-www-form-urlencoded', Cookie: s.cookie, Referer: PAGE_URL },
+        headers: { 'User-Agent': cfg.ua, 'Content-Type': 'application/x-www-form-urlencoded', Cookie: s.cookie, Referer: cfg.pageUrl },
         body,
         signal: to.signal,
       });
@@ -165,6 +180,7 @@ function createBingClient({ fetchImpl } = {}) {
 
 module.exports = {
   createBingClient,
+  resolveBingSettings,
   parseSessionPage,
   toSsmlText,
   toProsodyRate,

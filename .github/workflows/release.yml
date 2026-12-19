@@ -1,4 +1,6 @@
 name: Release
+# หลังปล่อยต้องเซ็นทันที: node "E:/Mega Project/INKOS/scripts/sign-program-release.mjs" --program inktts --version X.Y.Z --upload
+# ยังไม่เซ็น = โปรแกรมรุ่น 2.1.8 ขึ้นไปจะไม่เสนออัปเดต
 
 on:
   push:
@@ -10,8 +12,8 @@ permissions:
   contents: write
 
 # INKTTS auto-update flow:
-#   - Win (nsis + portable): built on windows-latest → portableUpdate.cjs polls
-#                   /releases/latest API every 30 min → silent stage:
+#   - Win (nsis + portable): built on windows-latest → portableUpdate.cjs ถาม INKOS
+#                   ทุก 30 นาที รับเฉพาะรุ่นที่เซ็นรับรองแล้ว → silent stage:
 #                     · portable  → helper-cmd swap .exe on quit
 #                     · installed → spawn Setup.exe --updated /S --force-run on quit
 #                   ทั้งสองโหมด attach ขึ้น release (Setup + Portable) เหมือน INKCRAW/INKIDEA
@@ -131,7 +133,7 @@ jobs:
           name: ${{ github.ref_name }}
           draft: false
           prerelease: false
-          generate_release_notes: true
+          body_path: docs/release-notes-${{ github.ref_name }}.md
           files: |
             .app/shell/release/INKTTS-Setup-*.exe
             .app/shell/release/INKTTS-Portable-*.exe

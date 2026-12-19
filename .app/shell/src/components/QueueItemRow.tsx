@@ -77,7 +77,7 @@ export function QueueItemRow({ item, index, count, onEdit }: {
             <div className={cn('h-full transition-[width] duration-300', st.barColor)} style={{ width: `${frac * 100}%` }} />
           </div>
           <div className="text-[11px] text-vscode-fg-dim tabular-nums flex-none">
-            {p.done}/{p.total}{p.fail > 0 && <span className="text-vscode-error"> · พลาด {p.fail}</span>}
+            {p.done}/{p.total}{p.fail > 0 && <span className="text-vscode-error">, พลาด {p.fail}</span>}
           </div>
         </div>
 
@@ -95,7 +95,7 @@ export function QueueItemRow({ item, index, count, onEdit }: {
             </span>
           )}
           {item.status === 'running' && p.current && (
-            <span className="truncate text-vscode-muted" title={p.current}>· กำลังทำ: {p.current}</span>
+            <span className="truncate text-vscode-muted" title={p.current}>กำลังทำ: {p.current}</span>
           )}
         </div>
 
@@ -156,7 +156,7 @@ export function QueueItemRow({ item, index, count, onEdit }: {
                     l.level === 'warn' ? 'text-vscode-warning' :
                     'text-vscode-fg-dim',
                   )}>
-                    {new Date(l.ts).toLocaleTimeString()} · {l.message}
+                    {new Date(l.ts).toLocaleTimeString()} {l.message}
                   </div>
                 ))}
               </div>
@@ -172,7 +172,7 @@ function FragmentRow({ base, sec }: { base: string; sec: number }) {
   return (
     <>
       <span className="truncate text-vscode-fg" title={base}>{base}</span>
-      <span className="tabular-nums text-vscode-fg-dim font-mono text-right">{formatClock(sec * 1000)} · {formatDuration(sec * 1000)}</span>
+      <span className="tabular-nums text-vscode-fg-dim font-mono text-right">{formatClock(sec * 1000)} ({formatDuration(sec * 1000)})</span>
     </>
   );
 }
@@ -187,7 +187,7 @@ function RowBtn({ icon, label, onClick, tone, disabled }: {
       disabled={disabled}
       title={label}
       className={cn(
-        'inline-flex items-center gap-1 h-7 px-2 rounded-sm text-[11px] font-medium border transition-colors disabled:opacity-40 disabled:cursor-not-allowed',
+        'inline-flex items-center gap-1 min-h-7 px-2 py-0.5 leading-[1.6] rounded-sm text-[11px] font-medium border transition-colors disabled:opacity-40 disabled:cursor-not-allowed',
         tone === 'primary' ? 'border-vscode-focus/50 text-vscode-info hover:bg-vscode-focus/15' :
         tone === 'danger' ? 'border-vscode-border text-vscode-fg-dim hover:text-vscode-error hover:border-vscode-error/40 hover:bg-vscode-error/10' :
         'border-vscode-border text-vscode-fg-dim hover:text-vscode-fg hover:bg-vscode-list-hover',

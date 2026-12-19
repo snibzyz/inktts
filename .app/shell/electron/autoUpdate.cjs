@@ -85,10 +85,9 @@ async function checkOnce(mainWindow, prefetchedResult) {
   }
 
   // ถ้ารุ่นนี้ stage ไว้แล้ว → ส่ง event "ready" อย่างเดียว ไม่ต้องดาวน์โหลดใหม่
-  const marker = portable.readStageMarker();
-  const alreadyStaged = marker && marker.version === result.latest && marker.path;
+  const alreadyStaged = portable.isStaged(result.file, result.latest);
 
-  log.info('update available', { ...result, alreadyStaged: !!alreadyStaged });
+  log.info('update available', { version: result.latest, alreadyStaged });
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('app:updateAvailable', {
       mode: 'portable',
@@ -113,7 +112,7 @@ async function checkOnce(mainWindow, prefetchedResult) {
   _staging = true;
   try {
     log.info('starting silent stage download');
-    await portable.stageUpdate(result.downloadUrl, result.latest, (p) => {
+    await portable.stageUpdate(result.file, result.latest, (p) => {
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send('app:updateProgress', {
           percent: Math.round(p.percent), received: p.received, total: p.total,
@@ -198,7 +197,7 @@ function registerIpc() {
     if (useMacCustomUpdater()) {
       if (!pendingMacUpdate) return { ok: false, error: 'no pending update' };
       try {
-        await macUpdater.downloadAndApply(pendingMacUpdate.downloadUrl, pendingMacUpdate.latest, getMainWindow());
+        await macUpdater.downloadAndApply(pendingMacUpdate.file, pendingMacUpdate.latest, getMainWindow());
         return { ok: true };
       } catch (err) {
         return { ok: false, error: err && err.message };
@@ -221,7 +220,7 @@ function registerIpc() {
     // fallback: stage + apply (สำหรับกรณีไม่มี marker — เช่น stage failed ก่อนหน้า)
     _staging = true;
     try {
-      await portable.downloadAndApply(pendingUpdate.downloadUrl, pendingUpdate.latest, getMainWindow());
+      await portable.downloadAndApply(pendingUpdate.file, pendingUpdate.latest, getMainWindow());
       return { ok: true };
     } catch (err) {
       return { ok: false, error: err && err.message };

@@ -41,11 +41,36 @@ const maxTotalOf = (presets: { batch: number; conn: number }[]) =>
 
 export const SERVICES: ServiceDef[] = [
   {
+    key: 'bing',
+    icon: 'zap',
+    name: 'Bing',
+    title: 'Bing (Premwadee) — เสียงเดียวกับ Edge',
+    subtitle: 'เร็วและไม่ค่อยขัดข้อง, ฟรี, คุณภาพ 16 kHz',
+    recommended: true,
+    outputSubdir: 'bing',
+    maxTotal: maxTotalOf(BING_PRESETS),
+    presets: BING_PRESETS,
+    defaultPreset: 1,
+    fields: [
+      {
+        name: 'voice',
+        kind: 'combo',
+        label: 'เสียงพากย์',
+        default: 'th-TH-PremwadeeNeural',
+        options: ['th-TH-PremwadeeNeural', 'th-TH-NiwatNeural'],
+        optionLabels: ['Premwadee (หญิง)', 'Niwat (ชาย)'],
+      },
+      // ส่งเป็น prosody rate แบบเดียวกับ Edge ("+30%")
+      { name: 'rate', kind: 'rate', label: 'ความเร็วเสียง', default: 0, min: -50, max: 100, step: 5, unit: '%' },
+      { name: 'lines-per-chunk', kind: 'spinbox', label: 'จำนวนบรรทัดต่อส่วนเสียง', default: 1, min: 1, max: 50, advanced: true },
+    ],
+  },
+  {
     key: 'edge',
     icon: 'star-full',
     name: 'Edge',
     title: 'Microsoft Edge — เสียง Premwadee Neural',
-    subtitle: 'เสียงคุณภาพสูง · ฟรี · ไม่ต้องใช้ API key',
+    subtitle: 'เสียงคมชัด 24 kHz, ฟรี, บางช่วงขัดข้อง',
     outputSubdir: 'edge',
     maxTotal: maxTotalOf(EDGE_PRESETS),
     presets: EDGE_PRESETS,
@@ -69,7 +94,7 @@ export const SERVICES: ServiceDef[] = [
     icon: 'globe',
     name: 'Google',
     title: 'Google Translate — เสียงภาษาไทย',
-    subtitle: 'เสียงปกติ · ฟรี · ไม่ต้องใช้ API key · เสถียรที่สุด',
+    subtitle: 'เสียงปกติ, ฟรี, ไม่ต้องใช้ API key, เสถียรที่สุด',
     outputSubdir: 'google',
     maxTotal: maxTotalOf(GOOGLE_PRESETS),
     presets: GOOGLE_PRESETS,
@@ -87,7 +112,7 @@ export const SERVICES: ServiceDef[] = [
     icon: 'mic',
     name: 'ResponsiveVoice',
     title: 'ResponsiveVoice — เลือกเพศได้',
-    subtitle: 'เสียงปกติ · ฟรี · เลือกเพศชาย/หญิงได้',
+    subtitle: 'เสียงปกติ, ฟรี, เลือกเพศชาย/หญิงได้',
     outputSubdir: 'responsivevoice',
     maxTotal: maxTotalOf(RV_PRESETS),
     presets: RV_PRESETS,
@@ -106,31 +131,6 @@ export const SERVICES: ServiceDef[] = [
       // ความเร็วฝั่ง API — คนละ concept จาก playback speed ของผู้ใช้
       { name: 'rate', kind: 'rate', label: 'ความเร็วฝั่งบริการ', default: 0.5, min: 0.1, max: 1.5, step: 0.1, unit: '', advanced: true },
       { name: 'chunk-chars', kind: 'spinbox', label: 'ตัวอักษรต่อส่วน', default: 100, min: 50, max: 100, advanced: true },
-    ],
-  },
-  {
-    key: 'bing',
-    icon: 'zap',
-    name: 'Bing',
-    title: 'Bing (Premwadee) — เสียงเดียวกับ Edge',
-    subtitle: 'เสียง Premwadee เดียวกับ Edge · เร็วกว่าตอน Edge ช้า · คุณภาพ 16 kHz',
-    isNew: true,
-    outputSubdir: 'bing',
-    maxTotal: maxTotalOf(BING_PRESETS),
-    presets: BING_PRESETS,
-    defaultPreset: 1,
-    fields: [
-      {
-        name: 'voice',
-        kind: 'combo',
-        label: 'เสียงพากย์',
-        default: 'th-TH-PremwadeeNeural',
-        options: ['th-TH-PremwadeeNeural', 'th-TH-NiwatNeural'],
-        optionLabels: ['Premwadee (หญิง)', 'Niwat (ชาย)'],
-      },
-      // ส่งเป็น prosody rate แบบเดียวกับ Edge ("+30%")
-      { name: 'rate', kind: 'rate', label: 'ความเร็วเสียง', default: 0, min: -50, max: 100, step: 5, unit: '%' },
-      { name: 'lines-per-chunk', kind: 'spinbox', label: 'จำนวนบรรทัดต่อส่วนเสียง', default: 1, min: 1, max: 50, advanced: true },
     ],
   },
 ];

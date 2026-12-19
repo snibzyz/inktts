@@ -2,7 +2,7 @@ import { useStore, type ViewKey } from '@/state/store';
 import { SERVICES } from '@/lib/services';
 import { Codicon } from '@/ui/Codicon';
 import { cn } from '@/ui/cn';
-import { NewBadge } from './NewBadge';
+import { RecommendedBadge } from './RecommendedBadge';
 
 const ICONS: Record<string, string> = {
   edge: 'star-full',
@@ -32,7 +32,7 @@ export function Sidebar() {
           active={view === s.key}
           icon={ICONS[s.key]}
           label={s.name}
-          isNew={s.isNew}
+          recommended={s.recommended}
           onClick={() => setView(s.key as ViewKey)}
         />
       ))}
@@ -77,7 +77,7 @@ function ErrorInboxButton() {
     >
       <Codicon name="inbox" size={16} />
       <span className="flex-1">รายการ Error</span>
-      <span className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full bg-vscode-error text-white text-[10px] font-bold tabular-nums">
+      <span className="inline-flex items-center justify-center min-w-[20px] min-h-5 px-1.5 py-0.5 leading-[1.6] rounded-full bg-vscode-error text-white text-[10px] font-bold tabular-nums">
         {errors.length > 99 ? '99+' : errors.length}
       </span>
     </button>
@@ -92,7 +92,7 @@ function SectionLabel({ children, className = '' }: { children: React.ReactNode;
   );
 }
 
-function NavItem({ active, icon, label, isNew, onClick }: { active: boolean; icon: string; label: string; isNew?: boolean; onClick: () => void }) {
+function NavItem({ active, icon, label, recommended, onClick }: { active: boolean; icon: string; label: string; recommended?: boolean; onClick: () => void }) {
   return (
     <button
       type="button"
@@ -106,7 +106,7 @@ function NavItem({ active, icon, label, isNew, onClick }: { active: boolean; ico
     >
       <Codicon name={icon} size={16} className={active ? 'text-vscode-focus' : 'text-vscode-fg-dim'} />
       <span>{label}</span>
-      {isNew && <NewBadge className="ml-auto" />}
+      {recommended && <RecommendedBadge className="ml-auto" />}
     </button>
   );
 }

@@ -205,8 +205,8 @@ export function MergePanel() {
               />
               <span className="text-[11px] text-vscode-fg-dim truncate">
                 {merge.pad === 0 ? 'ไม่เติมศูนย์ (เช่น 1-100)' : `${merge.pad} หลัก`}
-                {' · ค่าเริ่มต้น 4 หลัก · ใส่ 0 = ไม่เติม'}
-                {merge.detected?.pad ? ` · ตรวจจากไฟล์ต้นทาง: ${merge.detected.pad} หลัก` : ''}
+                {' ค่าเริ่มต้น 4 หลัก, ใส่ 0 = ไม่เติม'}
+                {merge.detected?.pad ? `, ตรวจจากไฟล์ต้นทาง: ${merge.detected.pad} หลัก` : ''}
               </span>
             </div>
           </FieldRow>
@@ -248,7 +248,7 @@ export function MergePanel() {
 
           <div className="text-[12px] text-vscode-fg-dim flex items-center gap-2 pt-1">
             <Codicon name="output" size={14} />
-            <span>ไฟล์รวมจะอยู่ที่:  {effectiveDst || '(เลือกโฟลเดอร์ต้นทางก่อน)'}{merge.dstDir ? ' · กำหนดเอง' : ' · ค่าเริ่มต้น'}</span>
+            <span>ไฟล์รวมจะอยู่ที่:  {effectiveDst || '(เลือกโฟลเดอร์ต้นทางก่อน)'}{merge.dstDir ? ', กำหนดเอง' : ', ค่าเริ่มต้น'}</span>
           </div>
 
           <div className="flex items-center gap-2 pt-3">

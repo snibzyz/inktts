@@ -1,6 +1,7 @@
 // TTS orchestrator — port ของ run_batch จาก _lib.py
 // per-job state, semaphores, parallel chunk fetching, ffmpeg concat, progress events
 
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { splitLines, splitChars } = require('./splitter.cjs');
@@ -13,6 +14,7 @@ const bing = require('./bing.cjs');
 const { getServiceCacheDir } = require('../helpers/paths.cjs');
 const { createLogger } = require('../helpers/logger.cjs');
 const { sortPathsNatural } = require('../helpers/naturalSort.cjs');
+const { getVoiceConfig, noteVoiceResult, resolveJobChannel } = require('../helpers/voiceRemoteConfig.cjs');
 
 const runnerLog = createLogger('runner');
 
@@ -23,22 +25,46 @@ const safeInt = (v, fallback) => {
   return Number.isFinite(n) && n >= 1 ? Math.floor(n) : fallback;
 };
 
-function buildSplitter(serviceKey, opts) {
+/** ช่องสำรองใช้ค่าคนละแบบ: Edge กับ Bing ความเร็วเป็น "+30%" ส่วน Google เป็นตัวคูณ 1.3 */
+function optionsForChannel(opts, from, to, voice) {
+  const next = { ...opts, voice, batchSize: undefined, connectionsPerFile: undefined };
+  if (to === 'google' && from !== 'google') {
+    const pct = parseFloat(opts.rate) || 0;
+    next.tempo = Math.min(2, Math.max(0.5, 1 + pct / 100));
+    delete next.rate;
+    delete next.voice;
+  } else if (from === 'google' && to !== 'google') {
+    const pct = Math.round((Number(opts.tempo ?? 1) - 1) * 100);
+    next.rate = `${pct >= 0 ? '+' : ''}${pct}%`;
+    delete next.tempo;
+    delete next.chunkChars;
+  }
+  return next;
+}
+
+/** ลายนิ้วมือของการแบ่งท่อน: ท่อนที่ค้างในแคชใช้ต่อได้เฉพาะเมื่อข้อความแต่ละท่อนตรงเดิม */
+function chunksSignature(chunks) {
+  return crypto.createHash('sha1').update(JSON.stringify(chunks)).digest('hex');
+}
+
+function buildSplitter(serviceKey, opts, channelConfig) {
   const eng = ENGINES[serviceKey];
+  const limit = eng.maxChunkCharsFor ? eng.maxChunkCharsFor(channelConfig) : eng.maxChunkChars;
   if (eng.splitMode === 'lines') {
     const linesPerChunk = Number(opts.linesPerChunk ?? opts['lines-per-chunk'] ?? 1);
     // บริการที่มีเพดานต่อคำขอ (Bing 200 ตัว) → แตกท่อนที่ยาวเกินที่ขอบคำ ไม่ให้ล้มทุกรอบ
-    const max = eng.maxChunkChars;
+    const max = limit;
     if (!max) return (text) => splitLines(text, linesPerChunk);
     return (text) => splitLines(text, linesPerChunk).flatMap((c) => (c.length > max ? splitChars(c, max) : [c]));
   }
   const chunkChars = Number(opts.chunkChars ?? opts['chunk-chars'] ?? 120);
-  return (text) => splitChars(text, chunkChars);
+  const size = limit ? Math.min(chunkChars, limit) : chunkChars;
+  return (text) => splitChars(text, size);
 }
 
-function buildFetchFn(serviceKey, opts) {
+function buildFetchFn(serviceKey, opts, channelConfig) {
   const eng = ENGINES[serviceKey];
-  return (text, outPath) => eng.fetchChunk({ text, outPath, ...opts });
+  return (text, outPath) => eng.fetchChunk({ text, outPath, ...opts, channelConfig });
 }
 
 class TTSJob {
@@ -174,6 +200,16 @@ class TTSJob {
     }
     this.stats.chunksTotal += chunks.length;
     fs.mkdirSync(workdir, { recursive: true });
+    // แบ่งท่อนคนละแบบกับรอบก่อน (INKOS หรือผู้ใช้เปลี่ยนจำนวนตัวอักษร หรือแก้เนื้อหา) = ท่อนเก่าใช้ต่อไม่ได้ เสียงจะซ้ำหรือขาด
+    const sigPath = path.join(workdir, 'chunks.sig');
+    const sig = chunksSignature(chunks);
+    let oldSig = null;
+    try { oldSig = fs.readFileSync(sigPath, 'utf8').trim(); } catch { /* ยังไม่มี */ }
+    if (oldSig && oldSig !== sig) {
+      fs.rmSync(workdir, { recursive: true, force: true });
+      fs.mkdirSync(workdir, { recursive: true });
+    }
+    if (oldSig !== sig) fs.writeFileSync(sigPath, sig, 'utf8');
     // เคลียร์ tmp leftover จาก crash/power loss ครั้งก่อน (`.tmp` / `.partial`)
     // ไฟล์ .mp3 ที่เสร็จไว้ปล่อยไว้ — fetchOne จะ existsSync เจอแล้ว skip = resume
     try {
@@ -402,9 +438,11 @@ class TTSJob {
         try {
           await fileSem.run(() => totalLimiter.run(() => this._fetchWithRetry(state.chunks[idx], chunkPath, fetchFn, this.options.retries || 6)));
           ok = true;
+          if (this.serviceKey !== 'rv') noteVoiceResult(true);
           state.fetchedThisRun = (state.fetchedThisRun || 0) + 1;
         } catch (err) {
           lastFetchError = err && err.message;
+          if (!this.cancelled && this.serviceKey !== 'rv') noteVoiceResult(false);
           if (state.finalized) return; // กัน emit หลัง finalize
           failedChunks.push(idx);
           state.remaining -= 1;
@@ -434,10 +472,22 @@ class TTSJob {
   }
 
   async run() {
+    if (!ENGINES[this.serviceKey]) throw new Error(`unknown service: ${this.serviceKey}`);
+    // อ่านค่าเสียงจาก INKOS ครั้งเดียวตอนเริ่มงาน ไม่เปลี่ยนกลางเรื่อง · ช่องที่ปิดอยู่ = ใช้ช่องสำรองที่เปิดและเสียงเดียวกัน
+    const voiceConfig = this.options.voiceConfig || getVoiceConfig();
+    const requested = this.serviceKey;
+    const resolved = resolveJobChannel({ requestedChannel: requested, voice: this.options.voice, config: voiceConfig });
+    if (!resolved.ok) throw new Error(resolved.error);
+    if (resolved.switched) {
+      this.serviceKey = resolved.channel;
+      this.options = optionsForChannel(this.options, requested, resolved.channel, resolved.voice);
+      this.log('warn', resolved.message);
+      runnerLog.warn('channel switched', { from: requested, to: resolved.channel });
+    }
+    const channelConfig = voiceConfig.channels[this.serviceKey] || null;
     const eng = ENGINES[this.serviceKey];
-    if (!eng) throw new Error(`unknown service: ${this.serviceKey}`);
-    const splitFn = buildSplitter(this.serviceKey, this.options);
-    const fetchFn = buildFetchFn(this.serviceKey, this.options);
+    const splitFn = buildSplitter(this.serviceKey, this.options, channelConfig);
+    const fetchFn = buildFetchFn(this.serviceKey, this.options, channelConfig);
 
     const batchSize = safeInt(this.options.batchSize, eng.DEFAULT_BATCH_SIZE);
     const connsPerFile = safeInt(this.options.connectionsPerFile, eng.DEFAULT_CONNECTIONS_PER_FILE);
@@ -482,4 +532,4 @@ class TTSJob {
   }
 }
 
-module.exports = { TTSJob, ENGINES, buildSplitter };
+module.exports = { TTSJob, ENGINES, buildSplitter, optionsForChannel };

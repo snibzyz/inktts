@@ -63,7 +63,7 @@ export function ErrorInbox() {
           <div className="flex-1">
             <div className="text-[15px] font-semibold text-vscode-fg-bright">รายการ Error ใน session นี้</div>
             <div className="text-[11px] text-vscode-fg-dim mt-0.5">
-              ทั้งหมด {errors.length} รายการ · คัดลอกเพื่อส่งให้ผู้ดูแลระบบ
+              ทั้งหมด {errors.length} รายการ คัดลอกเพื่อส่งให้ผู้ดูแลระบบ
             </div>
           </div>
           <button
@@ -90,7 +90,6 @@ export function ErrorInbox() {
                 >
                   <div className="flex items-baseline gap-2 text-[11px] text-vscode-muted">
                     <span className="font-medium text-vscode-error">{e.source}</span>
-                    <span>·</span>
                     <span>{new Date(e.ts).toLocaleString()}</span>
                   </div>
                   <div className="text-[13px] text-vscode-fg break-words leading-snug">
@@ -112,7 +111,7 @@ export function ErrorInbox() {
                       type="button"
                       onClick={() => copyOne(e.id)}
                       className={cn(
-                        'inline-flex items-center gap-1.5 h-6 px-2.5 rounded-sm text-[11px] font-medium border',
+                        'inline-flex items-center gap-1.5 min-h-6 px-2.5 py-0.5 leading-[1.6] rounded-sm text-[11px] font-medium border',
                         copiedId === e.id
                           ? 'border-vscode-success/40 text-vscode-success bg-vscode-success/10'
                           : 'border-vscode-border text-vscode-fg-dim hover:text-vscode-fg-bright hover:bg-vscode-list-hover',

@@ -14,9 +14,9 @@ const USER_AGENTS = [
 
 function pickUA() { return USER_AGENTS[Math.floor(Math.random() * USER_AGENTS.length)]; }
 
-function buildUrl({ text, lang }) {
+function buildUrl({ text, lang, endpoint = ENDPOINT }) {
   const qs = new URLSearchParams({ ie: 'UTF-8', client: 'tw-ob', tl: lang, q: text });
-  return `${ENDPOINT}?${qs.toString()}`;
+  return `${endpoint}?${qs.toString()}`;
 }
 
 function downloadToBuffer(url, headers, timeoutMs = 30000) {
@@ -51,12 +51,12 @@ function downloadToBuffer(url, headers, timeoutMs = 30000) {
   });
 }
 
-async function fetchChunk({ text, outPath, lang = 'th', jitter = 0.1 }) {
+async function fetchChunk({ text, outPath, lang = 'th', jitter = 0.1, channelConfig }) {
   if (jitter > 0) {
     const ms = Math.random() * jitter * 1000;
     await new Promise((r) => setTimeout(r, ms));
   }
-  const url = buildUrl({ text, lang });
+  const url = buildUrl({ text, lang, endpoint: channelConfig?.endpoint || ENDPOINT });
   const headers = {
     'User-Agent': pickUA(),
     'Referer': 'https://translate.google.com/',
@@ -79,8 +79,10 @@ const API_MAX_CONNECTIONS = 8;
 
 module.exports = {
   fetchChunk,
+  buildUrl,
   DEFAULT_BATCH_SIZE,
   DEFAULT_CONNECTIONS_PER_FILE,
   API_MAX_CONNECTIONS,
   splitMode: 'chars',
+  maxChunkCharsFor: (channelConfig) => channelConfig?.max_chars || null,
 };

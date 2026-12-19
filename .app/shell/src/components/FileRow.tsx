@@ -180,7 +180,7 @@ export function FileRow({ row }: { row: FileRowState }) {
               onClick={copyAdminReport}
               title="คัดลอกบันทึกเต็ม (path / argv / stderr / system info) — ส่งให้แอดมินวิเคราะห์ได้เลย"
               className={cn(
-                'inline-flex items-center gap-1.5 h-6 px-2 rounded-sm text-[10.5px] font-medium border',
+                'inline-flex items-center gap-1.5 min-h-6 px-2 py-0.5 leading-[1.6] rounded-sm text-[10.5px] font-medium border',
                 copied === 'admin'
                   ? 'border-vscode-success/40 text-vscode-success bg-vscode-success/10'
                   : 'border-vscode-error/40 text-vscode-error bg-vscode-error/10 hover:bg-vscode-error/15',
@@ -194,7 +194,7 @@ export function FileRow({ row }: { row: FileRowState }) {
               onClick={copyShort}
               title="คัดลอกแค่ข้อความสั้น ๆ (ไม่รวม diagnostic)"
               className={cn(
-                'inline-flex items-center gap-1.5 h-6 px-2 rounded-sm text-[10.5px] font-medium border',
+                'inline-flex items-center gap-1.5 min-h-6 px-2 py-0.5 leading-[1.6] rounded-sm text-[10.5px] font-medium border',
                 copied === 'short'
                   ? 'border-vscode-success/40 text-vscode-success bg-vscode-success/10'
                   : 'border-vscode-border text-vscode-fg-dim hover:text-vscode-fg-bright hover:bg-vscode-list-hover',

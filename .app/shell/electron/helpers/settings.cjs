@@ -31,7 +31,7 @@ const DEFAULT_SETTINGS = {
     bing: null,
   },
   merge: null,
-  view: 'edge',
+  view: 'bing',
 };
 
 function getSettingsPath() {

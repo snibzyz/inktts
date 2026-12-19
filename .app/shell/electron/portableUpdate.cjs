@@ -1,24 +1,22 @@
-// Custom updater for Win portable .exe — checks GitHub releases for new portable
-// .exe artifact, downloads to %TEMP%, spawns helper .cmd that swaps the running
-// .exe and restarts. Same pattern as INKCRAW.
+// Custom updater for Windows (portable + installed). ถามรุ่นใหม่จาก INKOS เฉพาะรุ่นที่ Pete เซ็นรับรองไฟล์แล้ว
+// (helpers/signedUpdate.cjs) โหลดลง %TEMP% ตรวจกับใบรับรอง แล้วตรวจซ้ำก่อนสลับไฟล์หรือเปิดตัวติดตั้ง
 
 const { app, net } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { createLogger } = require('./helpers/logger.cjs');
+const { createSignedUpdates, pickFile, verifyFile } = require('./helpers/signedUpdate.cjs');
 
 const log = createLogger('portableUpdate');
 
-// GitHub Releases — read from build config
-function getRepoInfo() {
-  const env = process.env.INKTTS_REPO || '';
-  if (env && env.includes('/')) {
-    const [owner, repo] = env.split('/');
-    return { owner, repo };
-  }
-  return { owner: 'snibzyz', repo: 'inktts' };
-}
+const updates = createSignedUpdates({
+  program: 'inktts',
+  currentVersion: () => app.getVersion(),
+  fetchImpl: (url, init) => net.fetch(url, init),
+  userAgent: `INKTTS/${app.getVersion()} (+desktop app)`,
+});
+const NOT_CERTIFIED = 'ไฟล์อัปเดตไม่ตรงกับที่ INKOS รับรอง ไม่ติดตั้ง ลองใหม่ภายหลัง';
 
 function isPortableWin() {
   return process.platform === 'win32' && !!process.env.PORTABLE_EXECUTABLE_FILE;
@@ -62,54 +60,8 @@ function compareSemver(a, b) {
   return 0;
 }
 
-// 15 วินาที — GitHub API ปกติตอบใน <2 วิ ถ้าเกินนี้ถือว่า hang
-// (เคยมีเคส: periodic timer 30 นาทียิง checkForUpdates ต่อเนื่อง — ถ้า request แรก hang
-//  ไม่มี timeout → fetchJson ค้างเป็นชั่วโมง รอบใหม่ยิงทับซ้อน → leak Promise ค้าง + อาจถ่วง net stack)
-const JSON_TIMEOUT_MS = 15000;
-
-function fetchJson(url) {
-  return new Promise((resolve, reject) => {
-    const req = net.request({ url, redirect: 'follow' });
-    req.setHeader('Accept', 'application/vnd.github+json');
-    req.setHeader('User-Agent', 'INKTTS-updater');
-    let body = '';
-    let settled = false;
-    const settle = (err, val) => {
-      if (settled) return;
-      settled = true;
-      if (timer) { clearTimeout(timer); timer = null; }
-      if (err) reject(err); else resolve(val);
-    };
-    let timer = setTimeout(() => {
-      try { req.abort(); } catch { /* noop */ }
-      settle(new Error(`fetchJson timeout (${JSON_TIMEOUT_MS}ms): ${url}`));
-    }, JSON_TIMEOUT_MS);
-    req.on('response', (res) => {
-      if (res.statusCode >= 400) {
-        settle(new Error(`HTTP ${res.statusCode} ${url}`));
-        res.on('data', () => {});
-        return;
-      }
-      res.on('data', (c) => { body += c.toString('utf-8'); });
-      res.on('end', () => {
-        try { settle(null, JSON.parse(body)); }
-        catch (err) { settle(err); }
-      });
-      res.on('error', (err) => settle(err));
-    });
-    req.on('error', (err) => settle(err));
-    req.end();
-  });
-}
-
 // 10 นาที — ถ้าโหลดเกินนี้ถือว่า hang
 const DOWNLOAD_TIMEOUT_MS = 10 * 60 * 1000;
-
-// portable .exe ขนาดจริงปกติ ~80MB — ต่ำกว่า 30MB ถือว่าโหลดไม่ครบแน่นอน
-// (เคยมีบั๊กคือ S3 ตัดการเชื่อมต่อกลางคันแต่ stream finish ปกติ →
-//  เอาไฟล์ truncated มาทับตัวเก่า → NSIS extract ไม่ครบ → ffmpeg.dll หาย → app
-//  เปิดไม่ได้ — system error dialog)
-const MIN_PORTABLE_SIZE = 30 * 1024 * 1024;
 
 function downloadFile(url, destPath, onProgress) {
   return new Promise((resolve, reject) => {
@@ -149,18 +101,12 @@ function downloadFile(url, destPath, onProgress) {
       expectedTotal = parseInt(res.headers['content-length'] || '0', 10);
       ws = fs.createWriteStream(destPath);
       ws.on('error', fail);
-      // verify หลัง write stream flush เสร็จ:
-      //   1) ถ้ามี Content-Length → ขนาดต้องตรง 100%
-      //   2) sanity: ต้องใหญ่กว่า MIN_PORTABLE_SIZE
+      // หลัง write stream flush เสร็จ: ถ้ามี Content-Length ขนาดต้องตรง (ใบรับรองตรวจอีกชั้นใน stageUpdate)
       ws.on('finish', () => {
         try {
           const stat = fs.statSync(destPath);
           if (expectedTotal > 0 && stat.size !== expectedTotal) {
             fail(new Error(`download size mismatch: got ${stat.size}, expected ${expectedTotal}`));
-            return;
-          }
-          if (stat.size < MIN_PORTABLE_SIZE) {
-            fail(new Error(`download too small: ${stat.size} bytes (min ${MIN_PORTABLE_SIZE})`));
             return;
           }
           succeed();
@@ -188,38 +134,25 @@ function downloadFile(url, destPath, onProgress) {
 }
 
 async function checkForUpdates() {
-  if (!isPortableWin() && !isMac() && !isInstalledWin()) return null;
-  const { owner, repo } = getRepoInfo();
-  try {
-    const release = await fetchJson(`https://api.github.com/repos/${owner}/${repo}/releases/latest`);
-    if (!release || !release.tag_name) return null;
-    const latest = String(release.tag_name).replace(/^v/, '');
-    const current = app.getVersion();
-    const available = compareSemver(latest, current) > 0;
-    let asset = null;
-    if (isPortableWin()) {
-      // เจาะจง INKTTS-Portable-<version>.exe เท่านั้น — กันชน Setup.exe ที่อยู่ใน release เดียวกัน
-      asset = (release.assets || []).find((a) => /^INKTTS-Portable-[\d.]+\.exe$/i.test(a.name));
-    } else if (isInstalledWin()) {
-      // NSIS-installed → ชี้ไป Setup.exe (manual install — user รัน installer ใหม่ทับเอง)
-      asset = (release.assets || []).find((a) => /^INKTTS-Setup-[\d.]+\.exe$/i.test(a.name));
-    } else if (isMac()) {
-      asset = (release.assets || []).find((a) => /\.dmg$/i.test(a.name));
-    }
-    log.info('checked', { latest, current, available, platform: process.platform, hasAsset: !!asset });
-    return {
-      available,
-      latest,
-      current,
-      releaseDate: release.published_at || null,
-      releaseUrl: release.html_url,
-      downloadUrl: asset ? asset.browser_download_url : null,
-      releaseNotes: release.body || '',
-    };
-  } catch (err) {
-    log.warn('check failed', { error: err && err.message });
-    return null;
-  }
+  const mode = getWinMode();
+  if (!mode) return null;
+  const found = await updates.check();
+  log.info('checked', { mode, status: found.status, latest: found.version, current: found.current });
+  // ถาม INKOS ไม่ได้ = null รอบหน้าถามใหม่
+  if (found.status === 'offline') return null;
+  // ออกรุ่นแล้วแต่ยังไม่เซ็น หรือไม่มีไฟล์ของเครื่องนี้ = ยังไม่มีอะไรให้ติดตั้ง
+  const file = found.status === 'ready' ? pickFile(found.files, mode === 'installed' ? 'setup' : 'portable') : null;
+  if (!file) return { available: false, waiting: found.status === 'waiting', latest: found.version || found.current, current: found.current };
+  return {
+    available: true,
+    latest: found.version,
+    current: found.current,
+    releaseDate: found.releaseDate,
+    releaseUrl: found.releaseUrl,
+    downloadUrl: file.url,
+    file,
+    releaseNotes: found.notes,
+  };
 }
 
 // ─── Two-phase update flow (silent) ─────────────────────────────────────────
@@ -280,26 +213,33 @@ function pruneStaleMarker() {
   }
 }
 
+// โหลดรุ่นนี้ไว้แล้ว และไฟล์ยังตรงกับใบรับรอง
+function isStaged(file, version) {
+  const marker = readStageMarker();
+  return !!marker && marker.version === version && marker.path === getStagePath(version) && verifyFile(marker.path, file);
+}
+
 // Stage = download only (no apply) — รองรับทั้ง portable (.exe swap) และ
 // installed (Setup.exe ที่จะรัน /S ทับ)
-async function stageUpdate(downloadUrl, version, onProgress) {
+async function stageUpdate(file, version, onProgress) {
   const mode = getWinMode();
   if (!mode) throw new Error('portable/installed Win only');
   const tmpExe = getStagePath(version, mode);
 
-  // ถ้าไฟล์ stage อยู่แล้วและขนาดผ่าน sanity → skip download
-  // (เกณฑ์เดียวกับ MIN_PORTABLE_SIZE ใน downloadFile — กันเอาไฟล์ truncated มา swap)
-  if (fs.existsSync(tmpExe) && fs.statSync(tmpExe).size >= MIN_PORTABLE_SIZE) {
-    const marker = readStageMarker();
-    if (marker && marker.version === version && marker.path === tmpExe) {
-      log.info('already staged', { version, tmpExe, mode });
-      return { staged: true, path: tmpExe, version, mode };
-    }
+  if (isStaged(file, version)) {
+    log.info('already staged', { version, tmpExe, mode });
+    return { staged: true, path: tmpExe, version, mode };
   }
 
-  log.info('staging update', { url: downloadUrl, to: tmpExe, mode });
-  await downloadFile(downloadUrl, tmpExe, onProgress);
-  writeStageMarker({ version, path: tmpExe, mode, downloadedAt: new Date().toISOString() });
+  clearStageMarker();
+  log.info('staging update', { url: file.url, to: tmpExe, mode });
+  await downloadFile(file.url, tmpExe, onProgress);
+  if (!verifyFile(tmpExe, file)) {
+    log.error('downloaded file is not the signed one', { version, name: file.name });
+    try { fs.unlinkSync(tmpExe); } catch { /* noop */ }
+    throw new Error(NOT_CERTIFIED);
+  }
+  writeStageMarker({ version, path: tmpExe, mode, file: { name: file.name, size: file.size, sha256: file.sha256 }, downloadedAt: new Date().toISOString() });
   log.info('staged', { version, tmpExe, mode });
   return { staged: true, path: tmpExe, version, mode };
 }
@@ -308,7 +248,18 @@ async function stageUpdate(downloadUrl, version, onProgress) {
 // portable → swap exe in-place · installed → spawn NSIS Setup.exe /S
 function applyStaged() {
   const marker = readStageMarker();
-  const mode = (marker && marker.mode) || getWinMode();
+  if (!marker || !marker.path || !fs.existsSync(marker.path)) {
+    log.info('no staged update to apply');
+    return false;
+  }
+  // ไฟล์อาจรออยู่ในเครื่องนาน ตรวจกับใบรับรองอีกครั้งก่อนใช้ (ขาดครึ่งทางหรือถูกสลับ = ลบทิ้ง รอบหน้าโหลดใหม่)
+  if (!verifyFile(marker.path, marker.file)) {
+    log.error('staged file is not the signed one, removed', { version: marker.version });
+    clearStageMarker();
+    try { fs.unlinkSync(marker.path); } catch { /* noop */ }
+    return false;
+  }
+  const mode = marker.mode || getWinMode();
   if (mode === 'installed') return applyStagedInstalled();
   return applyStagedPortable();
 }
@@ -331,21 +282,6 @@ function applyStagedInstalled() {
     return false;
   }
   const installerPath = marker.path;
-
-  // กันซ้ำชั้นสอง: ก่อน spawn ตรวจขนาด — เผื่อไฟล์ stage หายไปครึ่งทาง
-  try {
-    const stagedSize = fs.statSync(installerPath).size;
-    if (stagedSize < MIN_PORTABLE_SIZE) {
-      log.warn('staged installer too small — aborting apply', { installerPath, stagedSize });
-      try { fs.unlinkSync(installerPath); } catch { /* noop */ }
-      clearStageMarker();
-      return false;
-    }
-  } catch (err) {
-    log.warn('staged installer stat failed — aborting apply', { error: err && err.message });
-    clearStageMarker();
-    return false;
-  }
 
   const helperPath = path.join(app.getPath('temp'), `inktts-installer-${Date.now()}.cmd`);
   const vbsPath = helperPath.replace(/\.cmd$/, '.vbs');
@@ -390,22 +326,6 @@ function applyStagedPortable() {
 
   const tmpExe = marker.path;
 
-  // กันซ้ำชั้นสอง: ก่อน swap ตรวจขนาดอีกที — เผื่อไฟล์ stage หายไปครึ่งทาง
-  // (disk เต็ม, antivirus ลบ, ผู้ใช้ลบ %TEMP%) — ถ้าโหลดไม่ครบจะทำลายตัวเก่า
-  try {
-    const stagedSize = fs.statSync(tmpExe).size;
-    if (stagedSize < MIN_PORTABLE_SIZE) {
-      log.warn('staged file too small — aborting apply', { tmpExe, stagedSize });
-      try { fs.unlinkSync(tmpExe); } catch { /* noop */ }
-      clearStageMarker();
-      return false;
-    }
-  } catch (err) {
-    log.warn('staged file stat failed — aborting apply', { error: err && err.message });
-    clearStageMarker();
-    return false;
-  }
-
   const helperPath = path.join(app.getPath('temp'), `inktts-update-${Date.now()}.cmd`);
   const vbsPath = helperPath.replace(/\.cmd$/, '.vbs');
   const script = [
@@ -443,17 +363,16 @@ function applyStagedPortable() {
 }
 
 // Legacy single-call: stage + apply immediately (used when user clicks "Update now")
-async function downloadAndApply(downloadUrl, version, mainWindow) {
-  await stageUpdate(downloadUrl, version, (p) => {
+async function downloadAndApply(file, version, mainWindow) {
+  await stageUpdate(file, version, (p) => {
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send('app:updateProgress', {
         percent: Math.round(p.percent), received: p.received, total: p.total,
       });
     }
   });
-  if (applyStaged()) {
-    setTimeout(() => app.quit(), 200);
-  }
+  if (!applyStaged()) throw new Error(NOT_CERTIFIED);
+  setTimeout(() => app.quit(), 200);
 }
 
 module.exports = {
@@ -465,6 +384,7 @@ module.exports = {
   checkForUpdates,
   downloadAndApply,
   stageUpdate,
+  isStaged,
   applyStaged,
   readStageMarker,
   clearStageMarker,

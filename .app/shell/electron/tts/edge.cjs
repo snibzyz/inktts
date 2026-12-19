@@ -2,7 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { pointMsEdgeTTSEndpoint } = require('./edgeEndpoint.cjs');
+const { pointMsEdgeTTSEndpoint, setEdgeEndpointConfig } = require('./edgeEndpoint.cjs');
 
 let MsEdgeTTS;
 try { ({ MsEdgeTTS } = require('msedge-tts')); } catch { MsEdgeTTS = null; }
@@ -40,8 +40,9 @@ function withTimeout(promise, ms, label) {
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
-async function fetchChunk({ text, outPath, voice = 'th-TH-PremwadeeNeural', rate = '+30%' }) {
+async function fetchChunk({ text, outPath, voice = 'th-TH-PremwadeeNeural', rate = '+30%', channelConfig }) {
   if (!MsEdgeTTS) throw new Error('msedge-tts not installed');
+  setEdgeEndpointConfig(channelConfig);
   const tts = new MsEdgeTTS();
   try {
   // msedge-tts v2: setMetadata รับแค่ voice + format (ไม่มี rate ใน MetadataOptions)
@@ -123,4 +124,5 @@ module.exports = {
   DEFAULT_CONNECTIONS_PER_FILE,
   API_MAX_CONNECTIONS,
   splitMode: 'lines', // splitter type
+  maxChunkCharsFor: (channelConfig) => channelConfig?.max_chars || null, // ไม่จำกัด เว้น INKOS ตั้งมา
 };

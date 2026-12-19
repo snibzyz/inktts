@@ -12,6 +12,7 @@ const { registerTtsIpc } = require('./ipc/tts.cjs');
 const { registerQueueIpc } = require('./ipc/queue.cjs');
 const { registerSettingsIpc } = require('./ipc/settings.cjs');
 const autoUpdate = require('./autoUpdate.cjs');
+const { initDefaultVoiceConfig } = require('./helpers/voiceRemoteConfig.cjs');
 const { createLogger } = require('./helpers/logger.cjs');
 
 const log = createLogger('main');
@@ -105,6 +106,12 @@ function createMainWindow() {
 }
 
 app.whenReady().then(() => {
+  // ค่าช่องเสียงจาก INKOS (เปิดปิดช่อง ที่อยู่ จำนวนตัวอักษร) ดึงไม่ได้ = ใช้ค่าในตัว
+  try {
+    initDefaultVoiceConfig({ userDataDir: app.getPath('userData'), appVersion: () => app.getVersion(), log });
+  } catch (err) {
+    log.warn('voice config failed', { error: err && err.message });
+  }
   registerWindowIpc(() => mainWindow);
   registerFsIpc(() => mainWindow);
   registerTtsIpc(() => mainWindow);

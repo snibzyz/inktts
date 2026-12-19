@@ -5,9 +5,9 @@
 // reject เงียบ ๆ. ตอนนี้แอป INK ทุกตัวยังไม่มี Apple Developer Program ($99/ปี)
 // เลยทำ custom updater pattern เดียวกับ portableUpdate.cjs (Windows):
 //
-//   1. ดึง latest-mac.yml จาก generic update server เพื่อรู้เวอร์ชันล่าสุด
+//   1. ถามรุ่นใหม่จาก INKOS เฉพาะรุ่นที่ Pete เซ็นรับรองไฟล์แล้ว (helpers/signedUpdate.cjs)
 //   2. ถ้าเวอร์ชันใหม่กว่า — แจ้งผ่าน IPC (mode='portable' reuse banner เดิม)
-//   3. user กด Update → ดาวน์โหลด .zip artifact จาก manifest
+//   3. user กด Update → เปิด Terminal รันคำสั่งของ INKOS · เปิดไม่ได้ = ดาวน์โหลด .zip ตรวจกับใบรับรอง
 //   4. ใช้ `unzip` (built-in macOS) extract เป็น <Product>.app
 //   5. spawn helper.sh แบบ detached → รอ app ปิด → swap .app → re-apply ad-hoc
 //      codesign (Sequoia 15+ require signature) → xattr -cr (clear quarantine) →
@@ -23,100 +23,24 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawn, execFileSync } = require('node:child_process');
 const { createLogger } = require('./helpers/logger.cjs');
-const { checkInkosUpdate, openMacUpdateTerminal } = require('./inkosUpdate.cjs');
+const { openMacUpdateTerminal } = require('./inkosUpdate.cjs');
+const { createSignedUpdates, pickFile, verifyFile } = require('./helpers/signedUpdate.cjs');
 
 // id ของโปรแกรมนี้บน INKOS (os.inkrealm.co)
 const INKOS_PROGRAM = 'inktts';
 
 const log = createLogger('macUpdate');
 
-// Per-app config — only thing to change when copying this file to another
-// INK desktop app. `UPDATE_BASE_ENV` is the env var name that overrides the
-// packaged update URL (matches portableUpdate.cjs convention).
 const RELEASES_URL = 'https://github.com/snibzyz/inktts/releases';
-const UPDATE_BASE_ENV = 'INKTTS_UPDATE_BASE_URL';
-
-function readPackagedUpdateBaseUrl() {
-  const candidates = [
-    path.join(process.resourcesPath || '', 'app-update.yml'),
-    path.join(process.resourcesPath || '', 'app.asar.unpacked', 'app-update.yml'),
-  ];
-  for (const file of candidates) {
-    try {
-      const text = fs.readFileSync(file, 'utf8');
-      const m = text.match(/^url:\s*['"]?([^'"\n]+)['"]?/m);
-      if (m && m[1]) return m[1].trim();
-    } catch {
-      // ignore
-    }
-  }
-  return null;
-}
-
-function getUpdateBaseUrl() {
-  const explicit = process.env[UPDATE_BASE_ENV];
-  const packaged = app.isPackaged ? readPackagedUpdateBaseUrl() : null;
-  const base = explicit || packaged;
-  if (!base) {
-    throw new Error(`missing update URL — set ${UPDATE_BASE_ENV} at build time`);
-  }
-  return base.replace(/\/?$/, '/');
-}
-
-function parseFileUrls(text) {
-  const filesIdx = text.search(/^files:\s*$/m);
-  if (filesIdx === -1) return [];
-  const after = text.slice(filesIdx).split('\n').slice(1);
-  const urls = [];
-  for (const line of after) {
-    if (/^\S/.test(line)) break;
-    const m = line.match(/^\s*-\s*url:\s*['"]?([^'"\n]+)['"]?\s*$/);
-    if (m) urls.push(m[1].trim());
-  }
-  return urls;
-}
-
-function pickArchZip(urls, arch) {
-  const want = arch === 'arm64' ? /arm64/i : /(x64|x86_64)/i;
-  return urls.find((u) => /\.zip$/i.test(u) && want.test(u) && !/blockmap/i.test(u)) || null;
-}
-
-function latestUrl() {
-  return `${getUpdateBaseUrl()}latest-mac.yml`;
-}
+const updates = createSignedUpdates({
+  program: INKOS_PROGRAM,
+  currentVersion: () => app.getVersion(),
+  fetchImpl: (url, init) => net.fetch(url, init),
+  userAgent: `INKTTS/${app.getVersion()} (+desktop app)`,
+});
 
 function isMacPackaged() {
   return process.platform === 'darwin' && app.isPackaged;
-}
-
-function compareSemver(a, b) {
-  const pa = String(a).split('.').map((n) => parseInt(n, 10) || 0);
-  const pb = String(b).split('.').map((n) => parseInt(n, 10) || 0);
-  for (let i = 0; i < Math.max(pa.length, pb.length); i += 1) {
-    const x = pa[i] || 0;
-    const y = pb[i] || 0;
-    if (x > y) return 1;
-    if (x < y) return -1;
-  }
-  return 0;
-}
-
-function fetchText(url) {
-  return new Promise((resolve, reject) => {
-    const req = net.request({ url, redirect: 'follow' });
-    let body = '';
-    req.on('response', (res) => {
-      if (res.statusCode >= 400) {
-        reject(new Error(`HTTP ${res.statusCode} ${url}`));
-        return;
-      }
-      res.on('data', (c) => { body += c.toString('utf-8'); });
-      res.on('end', () => resolve(body));
-      res.on('error', reject);
-    });
-    req.on('error', reject);
-    req.end();
-  });
 }
 
 function downloadFile(url, destPath, onProgress) {
@@ -159,44 +83,24 @@ function getInstalledAppBundle() {
 
 async function checkForUpdates() {
   if (!isMacPackaged()) return null;
-  try {
-    const text = await fetchText(latestUrl());
-    const m = text.match(/^version:\s*['"]?([^'"\n]+)['"]?/m);
-    if (!m) throw new Error('cannot parse latest-mac.yml');
-    const latest = m[1].trim();
-    const dateMatch = text.match(/^releaseDate:\s*['"]?([^'"\n]+)['"]?/m);
-    const releaseDate = dateMatch ? dateMatch[1].trim().replace(/^'|'$/g, '') : null;
-    const current = app.getVersion();
-    const available = compareSemver(latest, current) > 0;
-    const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
-
-    const urls = parseFileUrls(text);
-    const archZipName = pickArchZip(urls, arch);
-    if (!archZipName) {
-      log.warn('no arch-specific zip in manifest', { arch, urls });
-      return null;
-    }
-    const downloadUrl = `${getUpdateBaseUrl()}${archZipName}`;
-
-    // รุ่นล่าสุดถามจาก INKOS ก่อน (ทุกโปรแกรม sync INKOS, Pete 16 ธ.ค. 2569) ถามไม่ได้ = ใช้ latest-mac.yml เหมือนเดิม
-    const inkos = await checkInkosUpdate(INKOS_PROGRAM, current);
-    log.info('checked', { latest, current, available, arch, archZipName , inkos });
-    return {
-      available: inkos ? inkos.available : available,
-      latest: inkos ? inkos.latest : latest,
-      current,
-      releaseDate: (inkos && inkos.releaseDate) || releaseDate,
-      downloadUrl,
-      releaseUrl: RELEASES_URL,
-      releasesUrl: RELEASES_URL,
-    };
-  } catch (err) {
-    log.warn('check failed', { error: err && err.message });
-    return null;
-  }
+  const found = await updates.check();
+  log.info('checked', { status: found.status, latest: found.version, current: found.current });
+  if (found.status === 'offline') return null;
+  const file = found.status === 'ready' ? pickFile(found.files, 'mac') : null;
+  if (!file) return { available: false, waiting: found.status === 'waiting', latest: found.version || found.current, current: found.current };
+  return {
+    available: true,
+    latest: found.version,
+    current: found.current,
+    releaseDate: found.releaseDate,
+    downloadUrl: file.url,
+    file,
+    releaseUrl: RELEASES_URL,
+    releasesUrl: RELEASES_URL,
+  };
 }
 
-async function downloadAndApply(downloadUrl, version, mainWindow) {
+async function downloadAndApply(file, version, mainWindow) {
   if (!isMacPackaged()) {
     throw new Error('mac apply only works in packaged mac build');
   }
@@ -221,9 +125,9 @@ async function downloadAndApply(downloadUrl, version, mainWindow) {
   const zipPath = path.join(tmpDir, `update-${version}.zip`);
 
   fs.mkdirSync(tmpDir, { recursive: true });
-  log.info('downloading update', { url: downloadUrl, to: zipPath });
+  log.info('downloading update', { url: file.url, to: zipPath });
 
-  await downloadFile(downloadUrl, zipPath, (p) => {
+  await downloadFile(file.url, zipPath, (p) => {
     if (mainWindow && mainWindow.webContents) {
       const reported = Math.round(Math.min(95, p.percent * 0.95));
       mainWindow.webContents.send('app:updateProgress', {
@@ -233,6 +137,12 @@ async function downloadAndApply(downloadUrl, version, mainWindow) {
       });
     }
   });
+
+  if (!verifyFile(zipPath, file)) {
+    log.error('downloaded file is not the signed one', { version, name: file.name });
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+    throw new Error('ไฟล์อัปเดตไม่ตรงกับที่ INKOS รับรอง ไม่ติดตั้ง ลองใหม่ภายหลัง');
+  }
 
   log.info('extracting zip', { zipPath, into: tmpDir });
   try {

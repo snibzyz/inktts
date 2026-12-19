@@ -8,7 +8,7 @@ import { Codicon } from '@/ui/Codicon';
 import { AppButton } from '@/ui/AppButton';
 import { AppCard } from '@/ui/AppCard';
 import { cn } from '@/ui/cn';
-import { NewBadge } from './NewBadge';
+import { RecommendedBadge } from './RecommendedBadge';
 import { reportError } from '@/lib/errorBus';
 import { formatClock, formatDuration, formatEta } from '@/lib/formatTime';
 
@@ -84,7 +84,7 @@ export function ServicePanel({ serviceKey }: Props) {
         const ok = evt.stats?.filesDone ?? 0;
         const skip = evt.stats?.filesSkipped ?? 0;
         if (fail > 0) {
-          setStatus({ kind: 'fail', message: `เสร็จพร้อมความผิดพลาด · สำเร็จ ${ok} · ล้มเหลว ${fail} · ข้าม ${skip} · ใช้เวลา ${evt.elapsedSec.toFixed(1)} วินาที` });
+          setStatus({ kind: 'fail', message: `เสร็จพร้อมความผิดพลาด, สำเร็จ ${ok}, ล้มเหลว ${fail}, ข้าม ${skip}, ใช้เวลา ${evt.elapsedSec.toFixed(1)} วินาที` });
           // สร้าง details จาก rows ที่ fail (top 10) — ใส่ใน inbox ให้ user copy
           const failedRows = useStore.getState().services[serviceKey].rows
             .filter((r) => r.status === 'FAIL' || r.status === 'FFMPEG_FAIL');
@@ -95,7 +95,7 @@ export function ServicePanel({ serviceKey }: Props) {
             message: `${fail} จาก ${ok + fail + skip} ไฟล์ล้มเหลว`,
             details: detailLines.join('\n'),
           });
-        } else setStatus({ kind: 'ok', message: `สำเร็จ ${ok} ไฟล์ · ข้าม ${skip} · ใช้เวลา ${evt.elapsedSec.toFixed(1)} วินาที` });
+        } else setStatus({ kind: 'ok', message: `สำเร็จ ${ok} ไฟล์, ข้าม ${skip}, ใช้เวลา ${evt.elapsedSec.toFixed(1)} วินาที` });
       } else if (evt.type === 'error') {
         updateService(serviceKey, { jobId: null });
         setStatus({ kind: 'fail', message: `ผิดพลาด: ${evt.message}` });
@@ -205,7 +205,7 @@ export function ServicePanel({ serviceKey }: Props) {
       reportError({ source: `${serviceKey.toUpperCase()} TTS`, message: 'เริ่มงานไม่สำเร็จ', details: result.error });
       return;
     }
-    setStatus({ kind: 'run', message: `กำลังแปลง ${svc.name} · ${effectiveFiles.length} ไฟล์` });
+    setStatus({ kind: 'run', message: `กำลังแปลง ${svc.name}, ${effectiveFiles.length} ไฟล์` });
   };
 
   const onRetryFailed = async () => {
@@ -297,7 +297,7 @@ export function ServicePanel({ serviceKey }: Props) {
       const parts: string[] = ['เริ่มใหม่เรียบร้อย'];
       if (cacheResult.ok && cacheResult.bytesFreed > 0) parts.push(`ลบ chunks ${formatBytes(cacheResult.bytesFreed)}`);
       if (opts.deleteAudio) parts.push(`ลบไฟล์เสียง ${deleted} ไฟล์${outBytes ? ` (${formatBytes(outBytes)})` : ''}`);
-      setStatus({ kind: 'ok', message: parts.join(' · ') });
+      setStatus({ kind: 'ok', message: parts.join(', ') });
     } finally {
       setResetBusy(false);
     }
@@ -368,8 +368,8 @@ export function ServicePanel({ serviceKey }: Props) {
       if (verify.error) lines.push(`error:     ${verify.error}`);
       lines.push('');
       lines.push(`== Summary (${serviceKey}) ==`);
-      lines.push(`total ${state.rows.length} · done ${stats.ok} · failed ${failed.length} · skip ${stats.skip}`);
-      lines.push(`avg ${stats.avg.toFixed(2)}s/file · elapsed ${stats.elapsed.toFixed(1)}s`);
+      lines.push(`total ${state.rows.length}, done ${stats.ok}, failed ${failed.length}, skip ${stats.skip}`);
+      lines.push(`avg ${stats.avg.toFixed(2)}s/file, elapsed ${stats.elapsed.toFixed(1)}s`);
       lines.push(`outputDir: ${effectiveOutputDir}${isCustomOutput ? ' (custom)' : ' (default)'}`);
       lines.push('');
       lines.push(`== Failed files (${failed.length}) ==`);
@@ -454,7 +454,7 @@ export function ServicePanel({ serviceKey }: Props) {
         <div>
           <div className="text-[20px] font-semibold text-vscode-fg-bright leading-tight flex items-center gap-2">
             <span>{svc.title}</span>
-            {svc.isNew && <NewBadge />}
+            {svc.recommended && <RecommendedBadge />}
           </div>
           <div className="text-[13px] text-vscode-fg-dim mt-1">{svc.subtitle}</div>
         </div>
@@ -686,7 +686,7 @@ export function ServicePanel({ serviceKey }: Props) {
         <div className="bg-vscode-surface border border-vscode-border rounded-sm px-4 py-3 flex flex-wrap items-center gap-x-5 gap-y-1.5">
           <div className="text-[14px] font-semibold text-vscode-fg-bright">
             {state.rows.length === 0 ? 'พร้อมเริ่มงาน' :
-              `ทั้งหมด ${state.rows.length}  ·  สำเร็จ ${stats.ok}  ·  ล้มเหลว ${stats.fail}  ·  รอ ${state.rows.length - stats.finished - stats.skip}  ·  ข้าม ${stats.skip}`}
+              `ทั้งหมด ${state.rows.length}, สำเร็จ ${stats.ok}, ล้มเหลว ${stats.fail}, รอ ${state.rows.length - stats.finished - stats.skip}, ข้าม ${stats.skip}`}
           </div>
           {(running || stats.elapsed > 0) && (
             <div className="text-[12px] text-vscode-fg-dim inline-flex items-center gap-1.5" title={`ใช้เวลา ${formatDuration(stats.elapsed * 1000)}`}>
@@ -718,7 +718,7 @@ export function ServicePanel({ serviceKey }: Props) {
               disabled={copyState === 'busy'}
               title="คัดลอกรายงานปัญหาทั้งหมด (system info + ffmpeg path + ทุก error + log tail) ส่งให้ developer"
               className={cn(
-                'ml-auto inline-flex items-center gap-1.5 h-7 px-3 rounded-sm text-[12px] font-medium border transition-colors',
+                'ml-auto inline-flex items-center gap-1.5 min-h-7 px-3 py-0.5 leading-[1.6] rounded-sm text-[12px] font-medium border transition-colors',
                 copyState === 'ok'
                   ? 'border-vscode-success/40 bg-vscode-success/10 text-vscode-success'
                   : copyState === 'fail'

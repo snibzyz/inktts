@@ -130,7 +130,7 @@ export function UpdateBanner() {
             ) : null}
             {update.current ? (
               <span className="text-[11px] text-vscode-fg-dim shrink-0">
-                · ปัจจุบัน v{update.current}
+                (ปัจจุบัน v{update.current})
               </span>
             ) : null}
           </div>
@@ -165,7 +165,7 @@ export function UpdateBanner() {
           <button
             type="button"
             onClick={onOpenRelease}
-            className="inline-flex h-7 items-center gap-1 rounded-sm px-2.5 text-[12px] font-medium text-vscode-fg hover:text-vscode-fg-bright hover:bg-vscode-list-hover transition-colors"
+            className="inline-flex min-h-7 items-center gap-1 rounded-sm px-2.5 py-0.5 leading-[1.6] text-[12px] font-medium text-vscode-fg hover:text-vscode-fg-bright hover:bg-vscode-list-hover transition-colors"
           >
             <i className="codicon codicon-link-external text-[12px]" />
             รายละเอียด
@@ -175,7 +175,7 @@ export function UpdateBanner() {
           <button
             type="button"
             onClick={onOpenDownload}
-            className="inline-flex h-7 items-center gap-1 rounded-sm px-2.5 text-[12px] font-medium text-vscode-fg hover:text-vscode-fg-bright hover:bg-vscode-list-hover transition-colors"
+            className="inline-flex min-h-7 items-center gap-1 rounded-sm px-2.5 py-0.5 leading-[1.6] text-[12px] font-medium text-vscode-fg hover:text-vscode-fg-bright hover:bg-vscode-list-hover transition-colors"
           >
             <i className="codicon codicon-cloud-download text-[12px]" />
             ดาวน์โหลดเอง
@@ -185,7 +185,7 @@ export function UpdateBanner() {
           <button
             type="button"
             onClick={onCopy}
-            className="inline-flex h-7 items-center gap-1 rounded-sm px-2.5 text-[12px] font-medium text-vscode-fg hover:text-vscode-fg-bright hover:bg-vscode-list-hover transition-colors"
+            className="inline-flex min-h-7 items-center gap-1 rounded-sm px-2.5 py-0.5 leading-[1.6] text-[12px] font-medium text-vscode-fg hover:text-vscode-fg-bright hover:bg-vscode-list-hover transition-colors"
           >
             <i className={cn('codicon text-[12px]', copied ? 'codicon-check' : 'codicon-copy')} />
             {copied ? 'คัดลอกแล้ว' : 'คัดลอกคำสั่ง'}
@@ -196,7 +196,7 @@ export function UpdateBanner() {
             type="button"
             onClick={onApply}
             className={cn(
-              'group inline-flex h-7 items-center gap-1.5 rounded-sm px-3 text-[12px] font-semibold',
+              'group inline-flex min-h-7 items-center gap-1.5 rounded-sm px-3 py-0.5 leading-[1.6] text-[12px] font-semibold',
               'bg-vscode-accent text-white hover:bg-vscode-accent-hover',
               'shadow-sm shadow-vscode-accent/30 transition-all',
               'focus:outline-none focus-visible:ring-2 focus-visible:ring-vscode-focus',
@@ -209,7 +209,7 @@ export function UpdateBanner() {
         <button
           type="button"
           onClick={() => setHidden(true)}
-          className="inline-flex h-7 items-center rounded-sm px-2.5 text-[12px] font-medium text-vscode-fg-dim hover:text-vscode-fg-bright hover:bg-vscode-list-hover transition-colors"
+          className="inline-flex min-h-7 items-center rounded-sm px-2.5 py-0.5 leading-[1.6] text-[12px] font-medium text-vscode-fg-dim hover:text-vscode-fg-bright hover:bg-vscode-list-hover transition-colors"
         >
           ทีหลัง
         </button>

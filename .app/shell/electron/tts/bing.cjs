@@ -8,7 +8,7 @@
 
 const fsp = require('node:fs/promises');
 const path = require('node:path');
-const { createBingClient, VOICE_DEFAULT, BING_LINE_MAX_CHARS } = require('./bingTts.cjs');
+const { createBingClient, resolveBingSettings, VOICE_DEFAULT, BING_LINE_MAX_CHARS } = require('./bingTts.cjs');
 
 /** จำนวนครั้งที่ลองต่อท่อน (ภายใน 1 attempt ของ runner) */
 const BING_TRIES = 8;
@@ -56,10 +56,16 @@ async function writeAtomic(outPath, buf) {
   }
 }
 
-// client เดียวทั้ง process — session (cookie + token) ใช้ร่วมกันทุกท่อน
+// client เดียวทั้ง process — session (cookie + token) ใช้ร่วมกันทุกท่อน · ค่าจาก INKOS เปลี่ยน = เปิด client ใหม่
 let _client = null;
-function client() {
-  if (!_client) _client = createBingClient();
+let _clientKey = '';
+function client(channelConfig) {
+  const settings = resolveBingSettings(channelConfig);
+  const key = JSON.stringify(settings);
+  if (!_client || _clientKey !== key) {
+    _client = createBingClient({ settings });
+    _clientKey = key;
+  }
   return _client;
 }
 
@@ -68,8 +74,8 @@ function client() {
  *           tries?: number, gapMs?: number, synth?: Function }} args
  *   synth: ฉีดตัวสร้างเสียงแทน client จริง (ใช้ในเทส)
  */
-async function fetchChunk({ text, outPath, voice = VOICE_DEFAULT, rate = '+0%', tries = BING_TRIES, gapMs = TRY_GAP_MS, synth }) {
-  const doSynth = synth || ((t, o) => client().synth(t, o));
+async function fetchChunk({ text, outPath, voice = VOICE_DEFAULT, rate = '+0%', tries = BING_TRIES, gapMs = TRY_GAP_MS, synth, channelConfig }) {
+  const doSynth = synth || ((t, o) => client(channelConfig).synth(t, o));
   const deadline = Date.now() + TOTAL_BUDGET_MS;
   let lastErr = null;
   for (let attempt = 0; attempt < tries; attempt += 1) {
@@ -103,5 +109,6 @@ module.exports = {
   DEFAULT_CONNECTIONS_PER_FILE,
   API_MAX_CONNECTIONS,
   splitMode: 'lines', // เสียงเดียวกับ Edge → splitter เดียวกัน
+  maxChunkCharsFor: (channelConfig) => resolveBingSettings(channelConfig).lineMaxChars,
   maxChunkChars: BING_LINE_MAX_CHARS, // Bing รับ ≤200 ตัว/คำขอ (เกิน = HTTP 413 · วัด 09-12-2026)
 };
