@@ -6,11 +6,13 @@
 //
 // ไม่ใช่ API ทางการ: key + token มาจากหน้า bing.com/translator — หมดอายุตามที่หน้าแจก
 // session ผูกกับ cookie + IP ที่ขอ → ใช้ session เดียวต่อ client
-// ใช้ global fetch ของ Node (Electron main / Node 20+) — ไม่ต้องพึ่ง undici แยก
+// ใช้ https ของ Node ห้ามใช้ fetch (ดู plainFetch)
 //
 // เพดานข้อความ 200 ตัว (วัด 09-12-2026: ≤200 ผ่าน · 201+ = HTTP 413 ทั้งไทย/อังกฤษ · เดิมรับ 900)
 // → บรรทัดยาวล้มทุกรอบ = งานช้า/ค้าง · แก้: runner ตัดท่อนที่ 180 + client แบ่งเองแล้วต่อ mp3 · ยังโดน 413 = แบ่งครึ่งต่อ
 
+const http = require('node:http');
+const https = require('node:https');
 const { splitChars } = require('./splitter.cjs');
 const { getChannelConfig, resolveSafeMaxChars } = require('../helpers/voiceRemoteConfig.cjs');
 
@@ -23,6 +25,7 @@ const VOICE_DEFAULT = 'th-TH-PremwadeeNeural';
 /** เผื่อก่อนหมดอายุจริง — ขอ token ใหม่ก่อนถึงเวลา */
 const TOKEN_MARGIN_MS = 5 * 60 * 1000;
 const SESSION_TIMEOUT_MS = 20000;
+const MAX_REDIRECTS = 5;
 const MIN_BYTES = 1500;
 /** 16 kHz 32 kbps ≈ 4000 bytes/วิ · ~0.07 วิ/ตัวอักษรไทย → ต่ำกว่า 60 bytes/ตัว = เสียงขาด/ว่าง */
 const MIN_BYTES_PER_CHAR = 60;
@@ -97,10 +100,50 @@ function resolveBingSettings(channelConfig) {
   };
 }
 
+/**
+ * คำขอแบบธรรมดา คืนรูปเดียวกับ fetch — Bing ปฏิเสธ fetch ของ Node ทุกคำขอตั้งแต่ 22-12-2026 ราว 15:00
+ * (HTTP 403 เนื้อว่าง แม้ UA, cookie และ IP เดียวกัน · https ผ่านทุกครั้ง) → ห้ามกลับไปใช้ fetch
+ */
+function plainFetch(url, { method = 'GET', headers, body, signal } = {}, hops = 0) {
+  return new Promise((resolve, reject) => {
+    const payload = body == null ? null : Buffer.from(String(body));
+    const send = url.startsWith('http:') ? http : https;
+    const req = send.request(url, {
+      method,
+      headers: { accept: '*/*', ...headers, ...(payload ? { 'Content-Length': payload.length } : {}) },
+      signal,
+    }, (res) => {
+      const next = res.headers.location;
+      if (method === 'GET' && next && res.statusCode >= 300 && res.statusCode < 400 && hops < MAX_REDIRECTS) {
+        res.resume();
+        resolve(plainFetch(new URL(next, url).href, { method, headers, signal }, hops + 1));
+        return;
+      }
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('error', reject);
+      res.on('end', () => {
+        const buf = Buffer.concat(chunks);
+        resolve({
+          status: res.statusCode,
+          headers: {
+            get: (name) => res.headers[name.toLowerCase()] ?? null,
+            getSetCookie: () => res.headers['set-cookie'] || [],
+          },
+          text: async () => buf.toString('utf8'),
+          arrayBuffer: async () => buf,
+        });
+      });
+    });
+    req.on('error', reject);
+    req.end(payload || undefined);
+  });
+}
+
 /** client 1 session — ขอใหม่เมื่อหมดอายุ หรือโดนปฏิเสธ (401/403/429) */
 function createBingClient({ fetchImpl, settings } = {}) {
   const cfg = settings || resolveBingSettings();
-  const doFetch = fetchImpl || globalThis.fetch;
+  const doFetch = fetchImpl || plainFetch;
   let session = null;
   let sessionPromise = null;
   let seq = 1;

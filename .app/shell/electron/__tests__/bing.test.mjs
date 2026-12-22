@@ -3,13 +3,14 @@
  * วัดจริง 30-09-2026: ช่วง Edge Premwadee ช้า Bing ตอบ ~2 วิ/ประโยค · HTTP 500 สุ่มตอนยิงหนัก (ลองใหม่ผ่าน)
  */
 import { afterAll, describe, expect, it } from 'vitest';
+import http from 'node:http';
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
 const require = createRequire(import.meta.url);
-const { parseSessionPage, toSsmlText, toProsodyRate, minBytesFor, UA } = require('../tts/bingTts.cjs');
+const { createBingClient, parseSessionPage, toSsmlText, toProsodyRate, minBytesFor, UA } = require('../tts/bingTts.cjs');
 const bing = require('../tts/bing.cjs');
 const { ENGINES } = require('../tts/runner.cjs');
 
@@ -181,5 +182,38 @@ describe('ตัวแบ่งไม่ตัดกลางตัวเลข'
       expect(parts.some((p) => p.includes(num))).toBe(true);
       for (const p of parts) expect(p.length).toBeLessThanOrEqual(180);
     }
+  });
+});
+
+/** Bing ปฏิเสธ fetch ของ Node ทุกคำขอตั้งแต่ 22-12-2026 ลูกค้าทุกเครื่องอ่านเสียง Bing ตรงได้ 0% */
+describe('คำขอถึง Bing ไม่ใช่ fetch', () => {
+  it('Bing จำลองที่ปฏิเสธ fetch ยังให้เสียง และส่ง cookie กลับหลังหน้าเว็บย้ายที่อยู่', async () => {
+    const seen = [];
+    const server = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', (c) => { body += c; });
+      req.on('end', () => {
+        seen.push(req.url);
+        if (req.headers['sec-fetch-mode']) { res.writeHead(403); res.end(); return; }
+        if (req.url === '/translator') { res.writeHead(302, { location: '/th/translator' }); res.end(); return; }
+        if (req.url === '/th/translator') {
+          res.writeHead(200, { 'set-cookie': ['MUID=a1; path=/', '_SS=b2; path=/'] });
+          res.end('<div data-iid="translator.5023"></div>_G={IG:"IG1"};params_AbusePreventionHelper = [1,"tok",3600000]');
+          return;
+        }
+        const form = new URLSearchParams(body);
+        const right = req.headers.cookie === 'MUID=a1; _SS=b2' && form.get('token') === 'tok' && form.get('ssml').includes('สวัสดี');
+        res.writeHead(right ? 200 : 401, { 'content-type': right ? 'audio/mpeg' : 'application/json' });
+        res.end(Buffer.alloc(right ? 4000 : 21, 1));
+      });
+    });
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    const base = `http://127.0.0.1:${server.address().port}`;
+    try {
+      expect((await fetch(`${base}/translator`)).status).toBe(403);
+      const client = createBingClient({ settings: { ua: UA, pageUrl: `${base}/translator`, ttsUrl: `${base}/tfettts`, maxChars: 200, lineMaxChars: 180 } });
+      expect((await client.synth('สวัสดี')).length).toBe(4000);
+      expect(seen.at(-1)).toContain('/tfettts?isVertical=1&IG=IG1&IID=translator.5023.1');
+    } finally { server.close(); }
   });
 });
