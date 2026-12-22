@@ -158,6 +158,7 @@ export interface QueueNoticeEvent { itemId: string; kind: 'throttle' | 'retry' |
 declare global {
   interface Window {
     inktts: {
+      announcements: import('../components/AnnouncementCard').AnnouncementsApi;
       platform: string;
       isMac: boolean;
       app: {

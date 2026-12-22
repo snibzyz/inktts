@@ -28,6 +28,12 @@ contextBridge.exposeInMainWorld('inktts', {
     revealLogFile: () => invoke('app:revealLogFile'),
   },
 
+  announcements: {
+    get: () => invoke('announcements:get'),
+    dismiss: (id, updatedAt) => invoke('announcements:dismiss', { id, updatedAt }),
+    onUpdate: (handler) => subscribe('announcements:update', handler),
+  },
+
   window: {
     minimize: () => invoke('window:minimize'),
     maximize: () => invoke('window:maximize'),

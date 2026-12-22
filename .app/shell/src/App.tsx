@@ -1,3 +1,4 @@
+import { AnnouncementCard } from './components/AnnouncementCard';
 import { useEffect, useState } from 'react';
 import { useStore } from '@/state/store';
 import { useQueueStore } from '@/state/queueStore';
@@ -120,6 +121,7 @@ export function App() {
          <ServicePanel serviceKey={view} />}
       </div>
       <ErrorToast />
+      <AnnouncementCard api={window.inktts.announcements} openUrl={(url) => void window.inktts.fs.openExternal(url)} />
       <ErrorInbox />
     </div>
   );

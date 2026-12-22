@@ -12,6 +12,7 @@ const { registerTtsIpc } = require('./ipc/tts.cjs');
 const { registerQueueIpc } = require('./ipc/queue.cjs');
 const { registerSettingsIpc } = require('./ipc/settings.cjs');
 const autoUpdate = require('./autoUpdate.cjs');
+const announcements = require('./announcements.cjs');
 const { initDefaultVoiceConfig } = require('./helpers/voiceRemoteConfig.cjs');
 const { createLogger } = require('./helpers/logger.cjs');
 
@@ -118,10 +119,12 @@ app.whenReady().then(() => {
   registerQueueIpc(() => mainWindow);
   registerSettingsIpc();
   autoUpdate.registerIpc();
+  announcements.registerIpc();
 
   createMainWindow();
   // ส่ง getter — บน Mac ถ้า user ปิดแล้วเปิดใหม่ window instance จะใหม่ getter ดึงตัวล่าสุดได้
   autoUpdate.start(() => mainWindow);
+  announcements.start(() => mainWindow);
   log.info('app ready', { isDev, version: app.getVersion() });
 
   app.on('activate', () => {
