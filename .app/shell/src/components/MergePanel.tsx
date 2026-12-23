@@ -31,6 +31,8 @@ export function MergePanel() {
           message: `${r.failed} กลุ่มรวมไม่สำเร็จ (สำเร็จ ${r.totalGroups})`,
           details: errLines.slice(-10).map((l) => l.message).join('\n') || undefined,
         });
+      } else if (r.warnings?.length) {
+        setStatus({ kind: 'warn', message: `รวมสำเร็จ ${r.totalGroups} กลุ่ม มี ${r.warnings.length} เรื่องต้องดูในบันทึกการรวม` });
       } else setStatus({ kind: 'ok', message: `รวมสำเร็จ ${r.totalGroups} กลุ่ม` });
     });
     return () => { offLog(); offDone(); };
@@ -64,7 +66,7 @@ export function MergePanel() {
   };
 
   const previewLines = useMemo(() => {
-    if (!merge.prefix || merge.start > merge.end || merge.group < 1) return { items: [] as string[], total: 0 };
+    if (!merge.srcDir || merge.start > merge.end || merge.group < 1) return { items: [] as string[], total: 0 };
     // แบ่งกลุ่มก่อน เพื่อหาเลขมากสุด → ใช้คำนวณความกว้าง padding (กรณีอัตโนมัติ)
     const ranges: Array<[number, number]> = [];
     let i = merge.start;
@@ -77,7 +79,7 @@ export function MergePanel() {
     const pad = (n: number) => (merge.pad > 0 ? String(n).padStart(merge.pad, '0') : String(n));
     const items = ranges.slice(0, 4).map(([a, b]) => `${merge.prefix}${pad(a)}-${pad(b)}.${merge.ext}`);
     return { items, total: ranges.length };
-  }, [merge.prefix, merge.start, merge.end, merge.group, merge.ext, merge.pad]);
+  }, [merge.srcDir, merge.prefix, merge.start, merge.end, merge.group, merge.ext, merge.pad]);
 
   // ปลายทาง: ถ้า user เลือกเอง (merge.dstDir) ใช้ตามนั้น, ไม่งั้น default `<srcDir>_merged`
   const defaultDst = merge.srcDir ? `${merge.srcDir}_merged` : '';
@@ -104,8 +106,8 @@ export function MergePanel() {
     const result = await window.inktts.merge.start({
       srcDir: merge.srcDir,
       dstDir: effectiveDst || `${merge.srcDir}_merged`,
-      // merge ไม่ดูชื่อไฟล์ต้นทาง — แค่นับไฟล์ + เรียงตามชื่อ (natural sort) แล้วแบ่งกลุ่ม
-      // outPrefix = ช่องที่ผู้ใช้พิมพ์ ใช้ตั้งชื่อไฟล์ผลลัพธ์อย่างเดียว · start = เลขเริ่มของชื่อ
+      // start, end = เลขตอนในชื่อไฟล์ต้นทาง (ชื่อไม่มีเลข = ลำดับไฟล์)
+      // outPrefix = ช่องที่ผู้ใช้พิมพ์ ใช้ตั้งชื่อไฟล์ผลลัพธ์อย่างเดียว
       outPrefix: merge.prefix,
       start: merge.start,
       end: merge.end,
@@ -151,7 +153,9 @@ export function MergePanel() {
             <div className={cn('text-[12px] flex items-center gap-2 ml-[220px]', merge.detected ? 'text-vscode-success' : 'text-vscode-warning')}>
               <Codicon name={merge.detected ? 'pass-filled' : 'warning'} size={14} />
               {merge.detected
-                ? `พบ ${merge.detected.count} ไฟล์ .${merge.ext} — เรียงตามชื่อไฟล์แล้วแบ่งกลุ่ม`
+                ? merge.detected.numbered === false
+                  ? `พบ ${merge.detected.count} ไฟล์ .${merge.ext} ชื่อไฟล์ไม่มีเลขตอน จึงนับตามลำดับชื่อ`
+                  : `พบ ${merge.detected.count} ไฟล์ .${merge.ext} ตอน ${merge.detected.start} ถึง ${merge.detected.end} เลือกไฟล์ตามเลขตอนในชื่อ`
                 : `ไม่พบไฟล์ .${merge.ext} ในโฟลเดอร์`}
             </div>
           )}
@@ -171,7 +175,7 @@ export function MergePanel() {
               <NumberField
                 className="w-28"
                 value={merge.start}
-                min={1}
+                min={0}
                 onChange={(n) => setMerge({ start: n })}
               />
               <span className="text-[12px] text-vscode-fg-dim">ถึง</span>

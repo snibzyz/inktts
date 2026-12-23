@@ -227,9 +227,9 @@ declare global {
       };
       merge: {
         start: (payload: { srcDir: string; dstDir?: string; prefix?: string; outPrefix?: string; start: number; end: number; group: number; ext?: string; pad?: number }) => Promise<{ ok: boolean; totalGroups?: number; failed?: number; error?: string }>;
-        detect: (srcDir: string, ext?: string) => Promise<{ prefix: string; start: number; end: number; count: number; pad?: number } | null>;
+        detect: (srcDir: string, ext?: string) => Promise<{ prefix: string; start: number; end: number; count: number; pad?: number; numbered?: boolean } | null>;
         onLog: (handler: (msg: { level: string; message: string }) => void) => () => void;
-        onDone: (handler: (result: { totalGroups: number; failed: number }) => void) => () => void;
+        onDone: (handler: (result: { totalGroups: number; failed: number; warnings?: string[] }) => void) => () => void;
       };
 
       settings: {

@@ -1,4 +1,4 @@
-// Test: รวมไฟล์เสียง — ไม่ parse ชื่อไฟล์ แค่ "นับไฟล์ + เรียง natural sort + แบ่งกลุ่ม"
+// Test: รวมไฟล์เสียง — เลือกไฟล์ตามเลขตอนในชื่อ ชื่อไม่มีเลข = ตามลำดับ (กติกาละเอียดอยู่ใน mergeChapters.test.mjs)
 // ครอบคลุม: ไฟล์ต้นทางชื่ออะไรก็ได้ · output ตั้งชื่อเองได้ · autodetect เดาค่าเริ่มต้น
 //
 // run: node electron/__tests__/merge.test.cjs   (cwd = .app/shell)

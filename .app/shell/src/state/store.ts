@@ -60,10 +60,10 @@ export interface MergeState {
   ext: 'm4a' | 'mp3';
   /** เติมศูนย์เลขตอนในชื่อไฟล์ผลลัพธ์ — 0 = อัตโนมัติ (เท่าเลขมากสุด), N = N หลัก */
   pad: number;
-  detected: { prefix: string; start: number; end: number; count: number; pad?: number } | null;
+  detected: { prefix: string; start: number; end: number; count: number; pad?: number; numbered?: boolean } | null;
   running: boolean;
   log: { level: string; message: string }[];
-  result: { totalGroups: number; failed: number } | null;
+  result: { totalGroups: number; failed: number; warnings?: string[] } | null;
 }
 
 /** เก็บ error ทุกตัวที่เกิดใน session — UI ใช้สำหรับ Toast (ล่าสุด) + Inbox (รวม) */
