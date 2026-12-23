@@ -1,6 +1,6 @@
 {
   "name": "@inktts/desktop-shell",
-  "version": "2.1.8",
+  "version": "2.1.9",
   "private": true,
   "description": "INKTTS desktop shell — Electron + React renderer",
   "author": {
@@ -103,12 +103,14 @@
       "target": [
         {
           "target": "dmg",
-          "arch": ["arm64"
+          "arch": [
+            "arm64"
           ]
         },
         {
           "target": "zip",
-          "arch": ["arm64"
+          "arch": [
+            "arm64"
           ]
         }
       ],
