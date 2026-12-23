@@ -12,6 +12,7 @@ const STATUS_INFO: Record<string, { icon: string; color: string; spin?: boolean;
   SKIP: { icon: 'circle-slash', color: 'text-vscode-muted', text: 'ข้าม' },
   EMPTY: { icon: 'blank', color: 'text-vscode-muted', text: 'ว่าง' },
   PENDING: { icon: 'watch', color: 'text-vscode-muted', text: 'รอคิว' },
+  STOPPED: { icon: 'debug-pause', color: 'text-vscode-muted', text: 'หยุดไว้' },
 };
 
 export function FileRow({ row }: { row: FileRowState }) {
@@ -19,7 +20,7 @@ export function FileRow({ row }: { row: FileRowState }) {
   const [errorOpen, setErrorOpen] = useState(false);
   const [copied, setCopied] = useState<'idle' | 'short' | 'admin'>('idle');
   useEffect(() => {
-    if (['DONE', 'FAIL', 'FFMPEG_FAIL', 'SKIP', 'EMPTY', 'PENDING'].includes(row.status)) return;
+    if (row.status !== 'WORK') return;
     const t = setInterval(() => setNow(Date.now()), 250);
     return () => clearInterval(t);
   }, [row.status]);
@@ -36,7 +37,7 @@ export function FileRow({ row }: { row: FileRowState }) {
   let barColor = 'bg-vscode-accent';
   if (row.status === 'DONE') barColor = 'bg-vscode-success';
   else if (row.status === 'FAIL' || row.status === 'FFMPEG_FAIL') barColor = 'bg-vscode-error';
-  else if (row.status === 'PENDING') barColor = 'bg-vscode-muted/30';
+  else if (row.status === 'PENDING' || row.status === 'STOPPED') barColor = 'bg-vscode-muted/30';
 
   const name = row.base.length > 36 ? row.base.slice(0, 33) + '…' : row.base;
   const elapsedMs = elapsed == null ? null : elapsed * 1000;

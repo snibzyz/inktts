@@ -13,7 +13,7 @@
 
 const http = require('node:http');
 const https = require('node:https');
-const { splitChars } = require('./splitter.cjs');
+const { splitChars, speakable } = require('./splitter.cjs');
 const { getChannelConfig, resolveSafeMaxChars } = require('../helpers/voiceRemoteConfig.cjs');
 
 // UA ต้องเป็น Chrome ห้ามมี "Edg/" — 14-12-2026 Bing ตอบ 403 ทุกคำขอ (tfettts + ttranslatev3) เมื่อ UA เป็น Edge
@@ -62,9 +62,10 @@ function toProsodyRate(rate) {
   return '+0%';
 }
 
-/** ขั้นต่ำของขนาดเสียงตามความยาวข้อความ — ต่ำกว่านี้ = เสียงขาด/ว่าง */
+/** ขั้นต่ำของขนาดเสียงตามจำนวนตัวที่อ่านออกเสียง — ต่ำกว่านี้ = เสียงขาด/ว่าง
+ *  ไม่นับเครื่องหมาย: "อืม" ตามด้วยจุด 150 ตัว เสียงสั้นตามจริง เดิมตกเกณฑ์ทุกรอบ */
 function minBytesFor(text) {
-  return Math.max(MIN_BYTES, String(text || '').replace(/\s/gu, '').length * MIN_BYTES_PER_CHAR);
+  return Math.max(MIN_BYTES, speakable(text).length * MIN_BYTES_PER_CHAR);
 }
 
 function withTimeout(ms, signal) {

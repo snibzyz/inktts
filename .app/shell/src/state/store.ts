@@ -45,7 +45,6 @@ export interface ServiceState {
   lastRunFiles: string[];
   startTime: number | null;
   endTime: number | null;
-  cancelled: boolean;
   limitInfo: { kind: 'shrink' | 'grow'; old: number; new: number; initial: number } | null;
 }
 
@@ -132,7 +131,6 @@ function initialServiceState(presetIdx: number, presetBatch: number, presetConn:
     lastRunFiles: [],
     startTime: null,
     endTime: null,
-    cancelled: false,
     limitInfo: null,
   };
 }
@@ -183,7 +181,7 @@ export const useStore = create<AppState>((set, get) => ({
     set((s) => ({
       services: {
         ...s.services,
-        [key]: { ...s.services[key], jobId: null, rows: [], rowsByBase: {}, lastRunFiles: [], startTime: null, endTime: null, cancelled: false, limitInfo: null },
+        [key]: { ...s.services[key], jobId: null, rows: [], rowsByBase: {}, lastRunFiles: [], startTime: null, endTime: null, limitInfo: null },
       },
     })),
 
@@ -201,7 +199,6 @@ export const useStore = create<AppState>((set, get) => ({
           lastRunFiles: [],
           startTime: null,
           endTime: null,
-          cancelled: false,
           limitInfo: null,
         },
       },

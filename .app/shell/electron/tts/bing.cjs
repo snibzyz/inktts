@@ -74,13 +74,13 @@ function client(channelConfig) {
  *           tries?: number, gapMs?: number, synth?: Function }} args
  *   synth: ฉีดตัวสร้างเสียงแทน client จริง (ใช้ในเทส)
  */
-async function fetchChunk({ text, outPath, voice = VOICE_DEFAULT, rate = '+0%', tries = BING_TRIES, gapMs = TRY_GAP_MS, synth, channelConfig }) {
+async function fetchChunk({ text, outPath, voice = VOICE_DEFAULT, rate = '+0%', tries = BING_TRIES, gapMs = TRY_GAP_MS, synth, channelConfig, signal }) {
   const doSynth = synth || ((t, o) => client(channelConfig).synth(t, o));
   const deadline = Date.now() + TOTAL_BUDGET_MS;
   let lastErr = null;
   for (let attempt = 0; attempt < tries; attempt += 1) {
     const remaining = deadline - Date.now();
-    if (remaining <= 1000) break;
+    if (remaining <= 1000 || signal?.aborted) break; // กดหยุดแล้ว ไม่ลองซ้ำอยู่เบื้องหลัง
     try {
       const buf = await doSynth(text, { voice, rate, timeoutMs: Math.min(requestTimeoutFor(text), remaining) });
       await writeAtomic(outPath, buf);

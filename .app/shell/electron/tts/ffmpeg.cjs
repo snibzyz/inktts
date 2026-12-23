@@ -52,7 +52,7 @@ async function probeAudio(file) {
 /**
  * ต่อไฟล์ชุดนี้แบบ -c copy ได้ไหม: ทุกไฟล์อยู่ในมาตรฐานเว็บ + สเปกเดียวกัน (codec · sample rate · ช่อง)
  * ไม่งั้นต้องเข้ารหัสใหม่ — copy จะพาบิตเรตเกินไปทั้งก้อน หรือได้ไฟล์เพี้ยนเมื่อสเปกไม่ตรงกัน
- * อ่านพร้อมกันทีละ 4 ไฟล์ · คืน { copy, reason, sample }
+ * อ่านพร้อมกันทีละ 4 ไฟล์ · คืน { copy, reason, sample, unreadable } · unreadable = ชื่อไฟล์ที่เสีย (ห้ามรวม)
  */
 async function canCopyConcat(files, concurrency = 4) {
   const probes = new Array(files.length);
@@ -63,6 +63,8 @@ async function canCopyConcat(files, concurrency = 4) {
       probes[i] = await probeAudio(files[i]);
     }
   }));
+  const unreadable = files.filter((_, i) => !probes[i]).map((f) => path.basename(f));
+  if (unreadable.length) return { copy: false, reason: 'unreadable', unreadable };
   const bad = probes.findIndex((p) => !withinWebStandard(p));
   if (bad !== -1) return { copy: false, reason: 'over-standard', sample: { file: path.basename(files[bad]), probe: probes[bad] } };
   const a = probes[0];
@@ -71,20 +73,54 @@ async function canCopyConcat(files, concurrency = 4) {
   return { copy: true, reason: 'within-standard', sample: { probe: a } };
 }
 
-function run(cmd, args) {
+function run(cmd, args, signal) {
   return new Promise((resolve) => {
     const t0 = Date.now();
-    const p = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    const p = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, signal });
     let stderr = '';
     p.stderr.on('data', (c) => { stderr += c.toString(); });
     p.on('close', (code) => resolve({ code, stderr, durationMs: Date.now() - t0, spawnError: null }));
-    p.on('error', (err) => resolve({ code: -1, stderr: err.message, durationMs: Date.now() - t0, spawnError: err.code || err.message }));
+    // ถูกสั่งหยุด = รอ 'close' ก่อน ไฟล์ที่เขียนค้างถึงจะลบได้
+    p.on('error', (err) => err.name !== 'AbortError' && resolve({ code: -1, stderr: err.message, durationMs: Date.now() - t0, spawnError: err.code || err.message }));
   });
+}
+
+/** ffmpeg เจอไฟล์ต้นทางเสียกลางรายการ = หยุดตรงนั้นแล้วจบด้วย exit 0 เสียงที่เหลือหายทั้งหมด (วัดกับ 6.1.1 ที่มากับแอป) */
+const INPUT_LOST_RE = /Impossible to open|Error during demuxing|Error retrieving a packet|partial file/;
+
+/** ไฟล์ไหนในชุดที่อ่านไม่ได้หรือขาดกลางไฟล์ (ใช้หลังรวมไม่สำเร็จ ffmpeg ไม่ได้บอกชื่อเสมอไป) */
+async function brokenSources(files) {
+  const bad = [];
+  for (const f of files) {
+    const r = await run(getFfmpegPath(), ['-hide_banner', '-nostdin', '-loglevel', 'error', '-i', f, '-c', 'copy', '-f', 'null', '-']);
+    if (ffmpegProblem(r)) bad.push(path.basename(f));
+  }
+  return bad;
+}
+
+/** ผลของ ffmpeg ที่ต้องถือว่าล้ม แม้ exit 0 */
+function ffmpegProblem({ code, stderr, spawnError }) {
+  const tail = (stderr || '').trim().slice(-400) || 'ไม่มี stderr';
+  if (spawnError) return { reason: 'ffmpeg-spawn-failed', error: `ffmpeg spawn ล้มเหลว (${spawnError}): ${tail}` };
+  if (code !== 0) return { reason: 'ffmpeg-nonzero-exit', error: `ffmpeg exit ${code}: ${tail}` };
+  if (INPUT_LOST_RE.test(stderr || '')) return { reason: 'input-unreadable', error: `มีไฟล์เสียงที่อ่านไม่ได้ เสียงจึงไม่ครบ: ${tail}` };
+  return null;
+}
+
+/** ทุกไฟล์ที่ขอรวมต้องอยู่ครบ ขาดไฟล์เดียว = ไม่รวม (เดิมข้ามเงียบ ๆ แล้วบอกว่าเสร็จ) */
+function missingInput(rejected, total) {
+  if (!rejected.length) return null;
+  const names = rejected.slice(0, 3).map((r) => path.basename(r.path)).join(', ');
+  return {
+    ok: false,
+    error: `ไฟล์เสียงหายหรือว่าง ${rejected.length} จาก ${total} ไฟล์ (${names}${rejected.length > 3 ? ' …' : ''}) จึงไม่รวมให้`,
+    details: { reason: 'input-missing', totalChunks: total, rejectedSample: rejected.slice(0, 10) },
+  };
 }
 
 // ffmpeg concat demuxer format: file 'path' — single quote เป็น quote เดียวที่รองรับ
 // ถ้า path เองมี ' ต้อง escape เป็น '\'' (close-escape-open) → ไม่งั้น syntax error
-// + กรอง chunk ที่หายไป/ขนาดเล็กเกินไป กัน ffmpeg fail ทั้งไฟล์เพราะ chunk เดียว
+// rejected = ไฟล์ที่หายไปหรือเล็กเกินไป ผู้เรียกต้องหยุด (missingInput)
 function buildConcatLines(chunkPaths) {
   const valid = [];
   const rejected = []; // เก็บไว้ส่งกลับใน diagnostic เผื่อ user ต้องดู
@@ -123,6 +159,8 @@ function previewLines(text, head = 5, tail = 5) {
 // คืน { ok, error, details? } — error เป็น string สั้น ๆ บอกเหตุที่ fail
 // details = { reason, ffmpegPath, argv, listPreview, validChunks, rejectedSample, stderr, exitCode, durationMs, spawnError }
 // (ก่อนหน้านี้คืน bool → user เห็นแค่ "รวมเสียงพลาด" ไม่รู้ว่าเพราะอะไร)
+// opts.tag = ข้อความกำกับในไฟล์ (helpers/audioTag.cjs)
+// opts.signal = AbortSignal หยุดกลางทาง (ลบไฟล์ที่เขียนค้าง คืน ok:false)
 // opts.reencode = บังคับเข้ารหัสใหม่ตามมาตรฐาน (merge ใช้เมื่อไฟล์ต้นทางเกินมาตรฐาน/สเปกไม่ตรงกัน)
 async function ffmpegConcat(chunkPaths, listPath, outputPath, fmt, tempo = 1.0, opts = {}) {
   const t0 = Date.now();
@@ -158,6 +196,8 @@ async function ffmpegConcat(chunkPaths, listPath, outputPath, fmt, tempo = 1.0, 
     log.error('concat: no valid chunks', { stem, totalChunks: chunkPaths.length, rejectedSample: rejected.slice(0, 10) });
     return { ok: false, error, details: { reason: 'no-valid-chunks', ffmpegPath: ffmpeg, totalChunks: chunkPaths.length, rejectedSample: rejected.slice(0, 10) } };
   }
+  const missing = missingInput(rejected, chunkPaths.length);
+  if (missing) return missing;
   try {
     fs.writeFileSync(listPath, lines + '\n', 'utf-8');
   } catch (err) {
@@ -188,17 +228,16 @@ async function ffmpegConcat(chunkPaths, listPath, outputPath, fmt, tempo = 1.0, 
     // (mp3 ไม่มี moov atom — เว้นไว้ ไม่งั้น ffmpeg จะ error "Option movflags not found")
     const faststart = fmt === 'm4a' ? ['-movflags', '+faststart'] : [];
     const atempo = needsAtempo ? ['-filter:a', `atempo=${tempo}`] : [];
-    args = [...baseArgs, ...atempo, ...codec, ...faststart, outTmp];
+    const tag = opts.tag ? ['-metadata', `comment=${opts.tag}`] : [];
+    args = [...baseArgs, ...atempo, ...codec, ...faststart, ...tag, outTmp];
   }
   const listPreview = previewLines(lines);
-  const { code, stderr, durationMs, spawnError } = await run(ffmpeg, args);
-  if (code !== 0) {
+  const { code, stderr, durationMs, spawnError } = await run(ffmpeg, args, opts.signal);
+  const problem = ffmpegProblem({ code, stderr, spawnError });
+  if (problem) {
     if (process.env.INKTTS_DEBUG_FFMPEG) console.error('[ffmpeg] failed', { code, stderr, args });
     try { fs.unlinkSync(outTmp); } catch { /* noop */ }
-    const tail = (stderr || '').trim().slice(-400) || 'ไม่มี stderr';
-    const error = spawnError
-      ? `ffmpeg spawn ล้มเหลว (${spawnError}): ${tail}`
-      : `ffmpeg exit ${code}: ${tail}`;
+    const { error } = problem;
     log.error('concat: ffmpeg failed', {
       stem, ffmpeg, exitCode: code, spawnError, durationMs,
       argv: args, listPreview, stderr: (stderr || '').trim().slice(-1200),
@@ -208,7 +247,7 @@ async function ffmpegConcat(chunkPaths, listPath, outputPath, fmt, tempo = 1.0, 
       ok: false,
       error,
       details: {
-        reason: spawnError ? 'ffmpeg-spawn-failed' : 'ffmpeg-nonzero-exit',
+        reason: problem.reason,
         ffmpegPath: ffmpeg, ffmpegSize: ffmpegStat.size,
         exitCode: code, spawnError, durationMs,
         argv: args, listPreview, validChunks: validCount,
@@ -255,6 +294,8 @@ async function ffmpegConcatCopy(chunkPaths, listPath, outputPath) {
     log.error('concatCopy: no valid chunks', { stem, totalChunks: chunkPaths.length });
     return { ok: false, error: 'ไม่มี chunk ที่ใช้ได้', details: { reason: 'no-valid-chunks', ffmpegPath: ffmpeg, totalChunks: chunkPaths.length, rejectedSample: rejected.slice(0, 10) } };
   }
+  const missing = missingInput(rejected, chunkPaths.length);
+  if (missing) return missing;
   try {
     fs.writeFileSync(listPath, lines + '\n', 'utf-8');
   } catch (err) {
@@ -270,16 +311,16 @@ async function ffmpegConcatCopy(chunkPaths, listPath, outputPath) {
   const args = ['-y', '-hide_banner', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', listPath, '-c', 'copy', ...faststart, outTmp];
   const listPreview = previewLines(lines);
   const { code, stderr, durationMs, spawnError } = await run(ffmpeg, args);
-  if (code !== 0) {
+  const problem = ffmpegProblem({ code, stderr, spawnError });
+  if (problem) {
     try { fs.unlinkSync(outTmp); } catch { /* noop */ }
-    const tail = (stderr || '').trim().slice(-400) || 'ไม่มี stderr';
-    const error = spawnError ? `ffmpeg spawn ล้มเหลว (${spawnError}): ${tail}` : `ffmpeg exit ${code}: ${tail}`;
+    const { error } = problem;
     log.error('concatCopy: ffmpeg failed', { stem, ffmpeg, exitCode: code, spawnError, durationMs, argv: args, listPreview, stderr: (stderr || '').trim().slice(-1200) });
     return {
       ok: false,
       error,
       details: {
-        reason: spawnError ? 'ffmpeg-spawn-failed' : 'ffmpeg-nonzero-exit',
+        reason: problem.reason,
         ffmpegPath: ffmpeg, ffmpegSize: ffmpegStat.size,
         exitCode: code, spawnError, durationMs,
         argv: args, listPreview, validChunks: validCount, stderr: (stderr || '').trim(),
@@ -299,6 +340,7 @@ async function ffmpegConcatCopy(chunkPaths, listPath, outputPath) {
 }
 
 module.exports = {
+  brokenSources,
   ffmpegConcat, ffmpegConcatCopy, encodeArgs, EXPORT_KBPS, EXPORT_SAMPLE_RATE,
   parseAudioProbe, withinWebStandard, probeAudio, canCopyConcat, WEB_MAX_KBPS, WEB_MAX_SAMPLE_RATE,
 };

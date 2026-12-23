@@ -3,6 +3,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { pointMsEdgeTTSEndpoint, setEdgeEndpointConfig } = require('./edgeEndpoint.cjs');
+const { toSsmlText } = require('./bingTts.cjs');
+const { speakable } = require('./splitter.cjs');
 
 let MsEdgeTTS;
 try { ({ MsEdgeTTS } = require('msedge-tts')); } catch { MsEdgeTTS = null; }
@@ -18,6 +20,10 @@ function rateToString(rate) {
   }
   return '+0%';
 }
+
+/** 48 kbps = 6000 ไบต์/วิ · เกณฑ์หลวม 300 ตัวอักษร/วิ (อ่านจริง 12-16) จับเฉพาะเสียงที่ขาดไปมาก เหมือน INKIDEA */
+const MIN_BYTES_PER_CHAR = 20;
+const WS_OPEN = 1;
 
 // เขียนไป temp path ก่อน → rename atomic เป็น outPath
 // → 2 instance ที่ทำ chunk เดียวกันจะไม่เปิด final path ทับกัน
@@ -49,7 +55,7 @@ async function fetchChunk({ text, outPath, voice = 'th-TH-PremwadeeNeural', rate
   // rate / pitch / volume ต้องส่งให้ toStream(text, ProsodyOptions) ต่างหาก
   // ของเดิมส่ง rate ให้ setMetadata → ถูก ignore → Edge เร็วเท่า default ทุกครั้ง (bug v2.0.0)
   await withTimeout(tts.setMetadata(voice, 'audio-24khz-48kbitrate-mono-mp3'), 15000, 'edge setMetadata');
-  const result = await withTimeout(tts.toStream(text, { rate: rateToString(rate) }), 15000, 'edge toStream');
+  const result = await withTimeout(tts.toStream(toSsmlText(text), { rate: rateToString(rate) }), 15000, 'edge toStream');
   const stream = result?.audioStream || result;
   const tmpPath = makeTmpPath(outPath);
   await new Promise((resolve, reject) => {
@@ -96,6 +102,13 @@ async function fetchChunk({ text, outPath, voice = 'th-TH-PremwadeeNeural', rate
     stream.on('error', (err) => settle(err));
     t = setTimeout(() => settle(new Error('edge tts timeout')), 30000);
   });
+  // เส้นหลุดกลางประโยค msedge-tts ปิด stream เหมือนจบปกติ · จบจริงเส้นต้องยังเปิดอยู่ → เส้นปิด = เสียงมาไม่ครบ
+  const size = fs.statSync(tmpPath).size;
+  const cut = tts._ws && tts._ws.readyState !== WS_OPEN;
+  if (cut || size < speakable(text).length * MIN_BYTES_PER_CHAR) {
+    try { fs.unlinkSync(tmpPath); } catch { /* noop */ }
+    throw new Error(cut ? `edge: connection closed mid-stream (${size} bytes)` : `edge: too-small (${size} bytes)`);
+  }
   // atomic rename — fs.renameSync บน Windows ใช้ MoveFileEx
   // ถ้า outPath มีอยู่แล้วจาก instance อื่น → rename overwrites ได้ (Node v20+)
   try {

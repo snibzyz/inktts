@@ -4,6 +4,12 @@
 
 const LETTER_RE = /[\p{L}\p{N}]/u;
 
+/** เหลือเฉพาะตัวที่เสียงไทยของ Bing และ Edge อ่านออกเสียง (ไทย ละติน ตัวเลข) ชุดเดียวกับ INKIDEA audio/edgeSpeakable.cjs
+ *  ท่อนที่มีแต่จีน เกาหลี ญี่ปุ่น รัสเซีย กรีก = Bing ตอบ HTTP 500 ทุกครั้ง (วัด 23-12-2026) Google อ่านได้ */
+function speakable(text) {
+  return String(text ?? '').replace(/[^\p{L}\p{N}]/gu, '').replace(/[^0-9A-Za-zÀ-ɏḀ-ỿ\u0E00-\u0E7F]/g, '');
+}
+
 // Lazy init — ใช้ ICU ที่ฝังมากับ Node 18+ ตัดคำตามภาษา
 let _wordSegmenter = null;
 function getWordSegmenter() {
@@ -145,4 +151,4 @@ function splitChars(text, maxChars) {
   return chunks.filter((c) => LETTER_RE.test(c));
 }
 
-module.exports = { splitLines, splitChars, segmentWords };
+module.exports = { splitLines, splitChars, segmentWords, speakable };

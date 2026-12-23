@@ -4,14 +4,16 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const { splitLines, splitChars } = require('./splitter.cjs');
-const { AdaptiveLimiter, Semaphore } = require('./adaptive.cjs');
+const { splitLines, splitChars, speakable } = require('./splitter.cjs');
+const { AdaptiveLimiter, Semaphore, CancelledError } = require('./adaptive.cjs');
 const { ffmpegConcat } = require('./ffmpeg.cjs');
 const edge = require('./edge.cjs');
 const google = require('./google.cjs');
 const rv = require('./responsivevoice.cjs');
 const bing = require('./bing.cjs');
-const { getServiceCacheDir } = require('../helpers/paths.cjs');
+const { getServiceCacheDir, holdWorkdir, releaseWorkdir, removeTree } = require('../helpers/paths.cjs');
+const { readTextFile } = require('../helpers/readText.cjs');
+const { textTag, readAudioTag } = require('../helpers/audioTag.cjs');
 const { createLogger } = require('../helpers/logger.cjs');
 const { sortPathsNatural } = require('../helpers/naturalSort.cjs');
 const { getVoiceConfig, noteVoiceResult, resolveJobChannel } = require('../helpers/voiceRemoteConfig.cjs');
@@ -42,9 +44,63 @@ function optionsForChannel(opts, from, to, voice) {
   return next;
 }
 
-/** ลายนิ้วมือของการแบ่งท่อน: ท่อนที่ค้างในแคชใช้ต่อได้เฉพาะเมื่อข้อความแต่ละท่อนตรงเดิม */
-function chunksSignature(chunks) {
-  return crypto.createHash('sha1').update(JSON.stringify(chunks)).digest('hex');
+/** ชื่อโฟลเดอร์แคชของไฟล์: ท่อนที่ค้างใช้ต่อได้เฉพาะเมื่อข้อความทุกท่อนและเสียงพากย์ตรงเดิม
+ *  คนละเรื่องที่ชื่อไฟล์เหมือนกัน หรือเปลี่ยนเสียงกลางทาง = คนละโฟลเดอร์ เสียงไม่มีวันปนกัน
+ *  (ไม่รวม tempo เพราะปรับตอนรวมไฟล์ ไม่ได้อยู่ในท่อน) */
+function chunksSignature(chunks, { voice, rate, gender, lang } = {}) {
+  return crypto.createHash('sha1').update(JSON.stringify([chunks, voice, rate, gender, lang])).digest('hex').slice(0, 16);
+}
+
+const STALE_CACHE_MS = 24 * 60 * 60 * 1000;
+
+/** ลบแคชเก่าของชื่อไฟล์นี้: ท่อนแบบรุ่นก่อน (อยู่ตรง ๆ ไม่รู้ว่าเสียงอะไร) และชุดที่ไม่ได้แตะเกิน 1 วัน */
+function pruneBaseCache(baseDir, keep) {
+  let entries;
+  try { entries = fs.readdirSync(baseDir, { withFileTypes: true }); } catch { return; }
+  for (const ent of entries) {
+    const p = path.join(baseDir, ent.name);
+    if (p === keep) continue;
+    try {
+      if (!ent.isDirectory() || Date.now() - fs.statSync(p).mtimeMs > STALE_CACHE_MS) removeTree(p);
+    } catch { /* noop */ }
+  }
+}
+
+/** ท่อนเสียงใช้ได้จริง: เกิน 1 KB และเป็น mp3 (หน้าเว็บแจ้งโดนบล็อกก็เกิน 1 KB แต่ทำให้เสียงหลังท่อนนั้นหายทั้งตอน) */
+function isUsableChunk(file) {
+  let fd;
+  try {
+    fd = fs.openSync(file, 'r');
+    if (fs.fstatSync(fd).size <= 1024) return false;
+    const head = Buffer.alloc(3);
+    fs.readSync(fd, head, 0, 3, 0);
+    return head.toString('latin1') === 'ID3' || (head[0] === 0xff && (head[1] & 0xe0) === 0xe0);
+  } catch {
+    return false;
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
+/** ไฟล์เสียงปลายทางตอนนี้: ยังไม่มี = null · ของข้อความนี้ = 'ours' · ชื่อเดียวกันแต่ทำจากข้อความอื่น = 'other'
+ *  ไฟล์ที่ไม่มีป้าย (รุ่นก่อน 2.1.9) บอกไม่ได้ว่าของใคร ถือว่าเป็นของข้อความนี้เหมือนเดิม */
+function outputState(file, tag) {
+  try { if (fs.statSync(file).size <= 1024) return null; } catch { return null; }
+  const oldTag = readAudioTag(file);
+  return oldTag && oldTag !== tag ? 'other' : 'ours';
+}
+
+// ไฟล์ปลายทางที่งานในโปรแกรมนี้กำลังทำอยู่ (หน้าบริการสองหน้า หรือหน้าบริการกับคิว เลือกโฟลเดอร์เดียวกันได้)
+// ปล่อยให้ทำพร้อมกัน = ขึ้นว่าเสร็จทั้งคู่ แต่เหลือเสียงของงานที่จบทีหลังงานเดียว
+const activeOutputs = new Set();
+const STALE_TMP_MS = 10 * 60 * 1000;
+const outputKey = (file) => path.resolve(file).toLowerCase();
+
+const OTHER_TEXT_ERROR = 'มีไฟล์เสียงชื่อนี้อยู่แล้ว แต่ทำจากข้อความอื่น เลือกโฟลเดอร์ผลลัพธ์ใหม่ หรือลบไฟล์เสียงเดิมแล้วเริ่มอีกครั้ง';
+
+/** งานที่ลองใหม่กี่รอบก็ไม่ผ่านจนกว่าผู้ใช้จะแก้ (คิวไม่ต้องลองซ้ำ) */
+class UserFixError extends Error {
+  constructor(message) { super(message); this.needsUser = true; }
 }
 
 function buildSplitter(serviceKey, opts, channelConfig) {
@@ -54,17 +110,18 @@ function buildSplitter(serviceKey, opts, channelConfig) {
     const linesPerChunk = Number(opts.linesPerChunk ?? opts['lines-per-chunk'] ?? 1);
     // บริการที่มีเพดานต่อคำขอ (Bing 200 ตัว) → แตกท่อนที่ยาวเกินที่ขอบคำ ไม่ให้ล้มทุกรอบ
     const max = limit;
-    if (!max) return (text) => splitLines(text, linesPerChunk);
-    return (text) => splitLines(text, linesPerChunk).flatMap((c) => (c.length > max ? splitChars(c, max) : [c]));
+    return (text) => splitLines(text, linesPerChunk)
+      .flatMap((c) => (max && c.length > max ? splitChars(c, max) : [c]))
+      .filter((c) => speakable(c)); // ท่อนที่เสียงไทยอ่านไม่ได้เลย (จีนล้วน ฯลฯ) ส่งไปก็ล้มทุกรอบ
   }
   const chunkChars = Number(opts.chunkChars ?? opts['chunk-chars'] ?? 120);
   const size = limit ? Math.min(chunkChars, limit) : chunkChars;
   return (text) => splitChars(text, size);
 }
 
-function buildFetchFn(serviceKey, opts, channelConfig) {
+function buildFetchFn(serviceKey, opts, channelConfig, signal) {
   const eng = ENGINES[serviceKey];
-  return (text, outPath) => eng.fetchChunk({ text, outPath, ...opts, channelConfig });
+  return (text, outPath) => eng.fetchChunk({ text, outPath, ...opts, channelConfig, signal });
 }
 
 class TTSJob {
@@ -78,7 +135,7 @@ class TTSJob {
     this.onEvent = onEvent || (() => {});
     this.cancelled = false;
     this.startTime = Date.now();
-    this.stats = { totalFiles: files.length, filesDone: 0, filesFailed: 0, filesSkipped: 0, chunksDone: 0, chunksTotal: 0 };
+    this.stats = { totalFiles: files.length, filesDone: 0, filesFailed: 0, filesNeedUser: 0, filesSkipped: 0, filesEmpty: 0, chunksDone: 0, chunksTotal: 0 };
     // เก็บ ref limiter/semaphore ทั้งหมดที่ active เพื่อ abort ตอน cancel
     this._activeLimiters = new Set();
     // wakers สำหรับ cancellable sleep — cancel() จะ reject ทุก sleep ที่ค้าง
@@ -87,6 +144,10 @@ class TTSJob {
     // watchdog intervals — cross-check ว่า output file โผล่ขึ้นมาแล้วหรือยัง
     // (เคส: chunks ค้าง แต่ ffmpeg ของ run ก่อนเคย concat เสร็จ → file มี → ไม่ต้องค้าง)
     this._activeWatchdogs = new Set();
+    // โฟลเดอร์แคชและไฟล์ปลายทางที่จองไว้ — ปล่อยตอนงานจบ
+    this._workdirs = new Set();
+    this._outputs = new Set();
+    this._abort = new AbortController(); // หยุด ffmpeg ที่กำลังรวม
   }
 
   emit(type, data) {
@@ -114,6 +175,7 @@ class TTSJob {
 
   cancel() {
     this.cancelled = true;
+    this._abort.abort();
     // ปลุก waiter ในทุก semaphore/limiter ที่ยังค้าง → fetchOne รับ CancelledError
     // → flag chunk fail → Promise.all จบ → ไม่ค้างยาวเมื่อ cap shrink มาก
     for (const lim of this._activeLimiters) {
@@ -134,7 +196,7 @@ class TTSJob {
 
   // sleep ที่ cancel ปลุกได้ — register waker ไว้ใน job แล้ว cancel() เรียก wake() เพื่อ reject
   _sleep(ms) {
-    if (this.cancelled) return Promise.reject(new Error('cancelled'));
+    if (this.cancelled) return Promise.reject(new CancelledError());
     return new Promise((resolve, reject) => {
       let waker;
       const t = setTimeout(() => {
@@ -144,30 +206,54 @@ class TTSJob {
       waker = () => {
         clearTimeout(t);
         this._sleepWakers.delete(waker);
-        reject(new Error('cancelled'));
+        reject(new CancelledError());
       };
       this._sleepWakers.add(waker);
     });
+  }
+
+  _failOtherText(base, done, total) {
+    this.stats.filesFailed += 1;
+    this.stats.filesNeedUser += 1;
+    this.prog(base, 'FAIL', done, total, OTHER_TEXT_ERROR);
   }
 
   async _prepareFile(inputPath, splitFn) {
     const base = path.basename(inputPath, path.extname(inputPath));
     const fmt = this.options.fmt || 'm4a';
     const outputDir = this.options.outputDir;
-    // Shared workdir — ทุก instance อ่านเขียนที่เดียวกัน
-    // chunks เขียนด้วย temp+rename (ใน engine แต่ละตัว) → ไม่มี mid-write collision
-    // chunks ที่ทำไว้แล้วถูก existsSync เช็คใน fetchOne → skip (= auto-resume)
-    const workdir = path.join(getServiceCacheDir(this.serviceKey), base);
+    const baseDir = path.join(getServiceCacheDir(this.serviceKey), base);
     const outputPath = path.join(outputDir, `${base}.${fmt}`);
 
-    if (fs.existsSync(outputPath) && fs.statSync(outputPath).size > 1024) {
+    let text;
+    try {
+      text = readTextFile(inputPath);
+    } catch (err) {
+      this.stats.filesFailed += 1;
+      this.log('error', `read ${base}: ${err.message}`);
+      this.prog(base, 'FAIL', 0, 0, `เปิดไฟล์ข้อความไม่ได้: ${err.message}`);
+      return null;
+    }
+    const tag = textTag(text);
+    const existing = outputState(outputPath, tag);
+    if (existing === 'other') {
+      // เรื่องอื่นที่ใช้ชื่อไฟล์เหมือนกัน หรือแก้เนื้อหาแล้ว: ห้ามบอกว่าเสร็จ และห้ามเขียนทับเอง
+      this._failOtherText(base, 0, 0);
+      return null;
+    }
+    if (existing) {
       this.stats.filesSkipped += 1;
-      // output มีแล้ว = SKIP → chunks ที่ค้างเป็น stale leftover ไม่มีประโยชน์ลบทิ้ง
-      // กัน cache aliasing ตอน user รันใหม่ด้วยชื่อไฟล์เดิมแต่เนื้อหาใหม่
-      try { fs.rmSync(workdir, { recursive: true, force: true }); } catch { /* noop */ }
       this.prog(base, 'SKIP', 1, 1);
       return null;
     }
+    const outKey = outputKey(outputPath);
+    if (activeOutputs.has(outKey) && !this._outputs.has(outKey)) {
+      this.stats.filesFailed += 1;
+      this.prog(base, 'FAIL', 0, 0, 'อีกงานกำลังทำไฟล์ชื่อนี้ในโฟลเดอร์ผลลัพธ์เดียวกัน รอให้เสร็จก่อน หรือเลือกโฟลเดอร์ผลลัพธ์ใหม่');
+      return null;
+    }
+    activeOutputs.add(outKey);
+    this._outputs.add(outKey);
     // เคลียร์ partial leftover ใน output dir (ffmpeg เขียน <base>.partial-<token>.m4a)
     // ที่อาจค้างจากครั้งก่อน power loss/kill กลาง concat
     try {
@@ -178,56 +264,33 @@ class TTSJob {
         }
       }
     } catch { /* noop */ }
-    let text;
-    try {
-      text = fs.readFileSync(inputPath, 'utf-8').replace(/^﻿/, '').replace(/\r\n/g, '\n').trim();
-    } catch (err) {
-      this.stats.filesFailed += 1;
-      this.log('error', `read ${base}: ${err.message}`);
-      this.prog(base, 'FAIL', 0, 0);
-      return null;
-    }
-    if (!text) {
-      this.stats.filesSkipped += 1;
-      this.prog(base, 'EMPTY', 0, 0);
-      return null;
-    }
-    const chunks = splitFn(text);
+    const chunks = text ? splitFn(text) : [];
     if (!chunks.length) {
-      this.stats.filesSkipped += 1;
+      this.stats.filesEmpty += 1;
       this.prog(base, 'EMPTY', 0, 0);
       return null;
     }
     this.stats.chunksTotal += chunks.length;
+    // ทุก instance อ่านเขียนที่เดียวกันได้: ชื่อโฟลเดอร์ผูกกับเนื้อหาและเสียง ท่อนที่เจอจึงเป็นของงานนี้แน่นอน
+    // chunks เขียนด้วย temp+rename (ใน engine แต่ละตัว) → ไม่มี mid-write collision
+    // chunks ที่ทำไว้แล้ว fetchOne ข้าม (= auto-resume)
+    const workdir = path.join(baseDir, chunksSignature(chunks, this.options));
+    holdWorkdir(workdir);
+    this._workdirs.add(workdir);
     fs.mkdirSync(workdir, { recursive: true });
-    // แบ่งท่อนคนละแบบกับรอบก่อน (INKOS หรือผู้ใช้เปลี่ยนจำนวนตัวอักษร หรือแก้เนื้อหา) = ท่อนเก่าใช้ต่อไม่ได้ เสียงจะซ้ำหรือขาด
-    const sigPath = path.join(workdir, 'chunks.sig');
-    const sig = chunksSignature(chunks);
-    let oldSig = null;
-    try { oldSig = fs.readFileSync(sigPath, 'utf8').trim(); } catch { /* ยังไม่มี */ }
-    if (oldSig && oldSig !== sig) {
-      fs.rmSync(workdir, { recursive: true, force: true });
-      fs.mkdirSync(workdir, { recursive: true });
-    }
-    if (oldSig !== sig) fs.writeFileSync(sigPath, sig, 'utf8');
+    pruneBaseCache(baseDir, workdir);
     // เคลียร์ tmp leftover จาก crash/power loss ครั้งก่อน (`.tmp` / `.partial`)
-    // ไฟล์ .mp3 ที่เสร็จไว้ปล่อยไว้ — fetchOne จะ existsSync เจอแล้ว skip = resume
+    // เฉพาะที่เก่าเกิน 10 นาที: อีกงานที่ข้อความและเสียงเดียวกันเขียนอยู่ในโฟลเดอร์นี้ได้
     try {
       for (const ent of fs.readdirSync(workdir)) {
-        if (ent.endsWith('.tmp') || ent.endsWith('.partial')) {
-          try { fs.unlinkSync(path.join(workdir, ent)); } catch { /* noop */ }
-        }
+        if (!ent.endsWith('.tmp') && !ent.endsWith('.partial')) continue;
+        const file = path.join(workdir, ent);
+        try { if (Date.now() - fs.statSync(file).mtimeMs > STALE_TMP_MS) fs.unlinkSync(file); } catch { /* noop */ }
       }
     } catch { /* noop */ }
     const chunkPaths = chunks.map((_, i) => path.join(workdir, `${String(i).padStart(6, '0')}.mp3`));
     // นับ cache hit/miss ตั้งแต่ prepare เพื่อ log scenario "chunks อยู่แล้ว แค่รวม"
-    // (= existsSync + size > 1KB → fetchOne จะข้าม ไม่เรียก fetchFn)
-    let cachedCount = 0;
-    for (const cp of chunkPaths) {
-      try {
-        if (fs.statSync(cp).size > 1024) cachedCount += 1;
-      } catch { /* noop */ }
-    }
+    const cachedCount = chunkPaths.filter(isUsableChunk).length;
     // PENDING = รอคิว (มี total แล้ว แต่ยังไม่ได้ slot) — UI ใช้แยกจาก WORK
     this.prog(base, 'PENDING', 0, chunks.length);
     runnerLog.info('prepare', {
@@ -237,7 +300,7 @@ class TTSJob {
       workdir,
     });
     return {
-      inputPath, base, outputPath, workdir,
+      inputPath, base, outputPath, workdir, tag,
       chunks, chunkPaths, remaining: chunks.length, failed: false,
       // finalized = true หลัง _finalizeFile (หรือ FAIL terminate) ถูกเรียก —
       // กัน chunk ที่ resolve มาทีหลัง (เช่น WS reply ช้า) ส่ง prog WORK ทับ DONE/FAIL
@@ -265,12 +328,13 @@ class TTSJob {
     });
     let result = { ok: false, error: 'unknown' };
     try {
-      result = await ffmpegConcat(state.chunkPaths, listPath, state.outputPath, fmt, tempo);
+      result = await ffmpegConcat(state.chunkPaths, listPath, state.outputPath, fmt, tempo, { tag: state.tag, signal: this._abort.signal });
     } catch (err) {
       result = { ok: false, error: err && err.message };
     }
     // ลบ list.txt ที่ ffmpeg ใช้ ไม่ต้องค้างเป็นไฟล์ tmp ใน cache
     try { fs.unlinkSync(listPath); } catch { /* noop */ }
+    if (!result.ok && this.cancelled) return; // กดหยุดกลางการรวม: ท่อนครบอยู่แล้ว รอบหน้ารวมต่อได้เลย
     if (!result.ok) {
       this.stats.filesFailed += 1;
       this.log('error', `ffmpeg ${state.base}: ${result.error}`);
@@ -293,8 +357,10 @@ class TTSJob {
   // path ที่ FAIL / cancel ไม่เรียก → keep chunks ไว้ resume ตอนรันใหม่
   _cleanupWorkdir(state) {
     if (!state || !state.workdir) return;
-    try { fs.rmSync(state.workdir, { recursive: true, force: true }); }
-    catch (err) { runnerLog.warn('cleanup workdir failed', { base: state.base, error: err && err.message }); }
+    releaseWorkdir(state.workdir);
+    this._workdirs.delete(state.workdir);
+    removeTree(state.workdir); // อีกงานใช้โฟลเดอร์เดียวกันอยู่ = ไม่ลบ งานนั้นลบเองตอนจบ
+    try { fs.rmdirSync(path.dirname(state.workdir)); } catch { /* ยังมีชุดอื่นของชื่อนี้อยู่ */ }
   }
 
   async _fetchWithRetry(text, outPath, fetchFn, retries) {
@@ -306,16 +372,18 @@ class TTSJob {
     // timeout = race กับ fetchFn — ถ้าเกิน → throw → catch → retry/fail ตามปกติ
     const attemptTimeoutMs = Number(this.options.fetchAttemptTimeoutMs) || 60000;
     for (let i = 0; i < retries; i += 1) {
-      if (this.cancelled) throw new Error('cancelled');
+      if (this.cancelled) throw new CancelledError();
       try {
         await this._withTimeout(
           fetchFn(text, outPath),
           attemptTimeoutMs,
           `fetch timeout ${attemptTimeoutMs}ms`,
         );
-        if (fs.existsSync(outPath) && fs.statSync(outPath).size > 1024) return;
+        if (isUsableChunk(outPath)) return;
+        try { fs.unlinkSync(outPath); } catch { /* ไม่มีไฟล์ */ }
         throw new Error('empty audio');
       } catch (err) {
+        if (this.cancelled) throw err;
         lastErr = err;
         if (process.env.INKTTS_DEBUG_FETCH) {
           this.log('warn', `fetch attempt ${i + 1} failed: ${err && err.message}`);
@@ -329,25 +397,25 @@ class TTSJob {
     throw lastErr;
   }
 
-  // race promise vs timeout — ถ้า timeout ก่อน, reject พร้อม message
+  // race promise vs timeout vs กดหยุด — ถ้า timeout ก่อน, reject พร้อม message · กดหยุด = เลิกรอทันที
   // ไม่ abort fetchFn ใต้ระดับ (WS อาจค้างต่อใน background) — แต่ controlflow ของ
   // runner หลุดออกมาได้ → state.remaining เดินต่อ → finalize → DONE/FAIL
   _withTimeout(p, ms, label) {
     return new Promise((resolve, reject) => {
-      let settled = false;
-      const timer = setTimeout(() => {
-        if (settled) return;
-        settled = true;
-        reject(new Error(label));
-      }, ms);
-      Promise.resolve(p).then(
-        (v) => { if (settled) return; settled = true; clearTimeout(timer); resolve(v); },
-        (e) => { if (settled) return; settled = true; clearTimeout(timer); reject(e); },
-      );
+      const end = (fn, v) => {
+        clearTimeout(timer);
+        this._sleepWakers.delete(waker);
+        fn(v);
+      };
+      const waker = () => end(reject, new CancelledError());
+      const timer = setTimeout(() => end(reject, new Error(label)), ms);
+      this._sleepWakers.add(waker);
+      Promise.resolve(p).then((v) => end(resolve, v), (e) => end(reject, e));
     });
   }
 
   async _synthOneFile(state, fetchFn, filePerFileSemMax, totalLimiter) {
+    if (this.cancelled) return;
     // Mark this file as "actually starting now" — UI will reset timer here
     this.start(state.base);
     // flip PENDING → WORK now that slot is acquired
@@ -365,6 +433,21 @@ class TTSJob {
     //   1. ffmpeg concat ของ run ก่อนเคยเสร็จ → file มี → chunks ค้าง = ไม่ต้องค้าง
     //   2. emit DONE หลุดทาง IPC race → file มี แต่ UI ไม่รู้ → safety net catch ได้
     //   3. instance อื่นทำเสร็จก่อน (user รัน 2 windows) → instance ปัจจุบัน fast-forward DONE
+    const finishFromExistingOutput = (from) => {
+      const found = outputState(state.outputPath, state.tag);
+      if (!found) return false;
+      state.finalized = true;
+      runnerLog.info(`${from}: output file exists`, { base: state.base, found, path: state.outputPath });
+      if (found === 'other') {
+        state.failed = true;
+        this._failOtherText(state.base, total - state.remaining, total);
+        return true;
+      }
+      this.stats.filesDone += 1;
+      this._cleanupWorkdir(state);
+      this.prog(state.base, 'DONE', total, total);
+      return true;
+    };
     const watchdogIntervalMs = Number(this.options.outputWatchdogMs) || 5000;
     const watchdog = setInterval(() => {
       if (state.finalized || this.cancelled) {
@@ -372,56 +455,31 @@ class TTSJob {
         this._activeWatchdogs.delete(watchdog);
         return;
       }
-      try {
-        const st = fs.statSync(state.outputPath);
-        if (st.size > 1024) {
-          state.finalized = true;
-          clearInterval(watchdog);
-          this._activeWatchdogs.delete(watchdog);
-          this.stats.filesDone += 1;
-          this._cleanupWorkdir(state);
-          runnerLog.info('watchdog: output file detected — force DONE', {
-            base: state.base, size: st.size, path: state.outputPath,
-          });
-          this.prog(state.base, 'DONE', total, total);
-        }
-      } catch { /* not yet — keep polling */ }
+      if (finishFromExistingOutput('watchdog')) {
+        clearInterval(watchdog);
+        this._activeWatchdogs.delete(watchdog);
+      }
     }, watchdogIntervalMs);
     this._activeWatchdogs.add(watchdog);
 
     const maybeFinalize = async () => {
-      if (state.remaining !== 0) return;
+      if (state.remaining !== 0 || this.cancelled) return;
       // กัน double-finalize: 2 chunk fail พร้อมกัน → 2 path มาถึง remaining=0 ทั้งคู่
       // (ไม่น่าเกิดเพราะ JS single-threaded แต่กันไว้)
       if (state.finalized) return;
       // Pre-check: ถ้า output มีอยู่แล้ว (ffmpeg ของ run ก่อนทำสำเร็จไว้)
       // → ข้าม concat ทันที — ประหยัด CPU + กัน race ที่ rename ทับไฟล์เดียวกัน
-      try {
-        const st = fs.statSync(state.outputPath);
-        if (st.size > 1024) {
-          state.finalized = true;
-          this.stats.filesDone += 1;
-          this._cleanupWorkdir(state);
-          runnerLog.info('maybeFinalize: output already exists — skip concat', {
-            base: state.base, size: st.size, path: state.outputPath,
-          });
-          this.prog(state.base, 'DONE', total, total);
-          return;
-        }
-      } catch { /* output ยังไม่มี — ดำเนินการ concat ตามปกติ */ }
+      if (finishFromExistingOutput('maybeFinalize')) return;
       state.finalized = true;
-      const failTol = Number(this.options.failTolerance ?? 0.15);
-      if (failedChunks.length && failedChunks.length > total * failTol) {
+      // ขาดแม้ท่อนเดียว = ยังไม่เสร็จ (เดิมยอมให้หายได้ 15% แล้วบอกว่าเสร็จ คนฟังเจอประโยคหายเอง)
+      if (failedChunks.length) {
         state.failed = true;
         this.stats.filesFailed += 1;
-        const msg = `fetch fail ${failedChunks.length}/${total} chunks` + (lastFetchError ? ` — ${lastFetchError}` : '');
+        const line = state.chunks[Math.min(...failedChunks)].replace(/\s+/g, ' ');
+        const msg = `ทำเสียงไม่ได้ ${failedChunks.length} จาก ${total} ท่อน เริ่มที่ "${line.length > 60 ? `${line.slice(0, 60)}…` : line}"` + (lastFetchError ? ` (${lastFetchError})` : '');
         this.prog(state.base, 'FAIL', total - failedChunks.length, total, msg);
         // ไม่ลบ chunk ที่สำเร็จไปแล้ว — เผื่อ user รัน retry หรือเปิดใหม่ → resume ได้
         return;
-      }
-      if (failedChunks.length) {
-        state.chunkPaths = state.chunkPaths.filter((_, i) => !failedChunks.includes(i));
-        this.log('warn', `${state.base}: ${failedChunks.length} chunks missing — concatenating ${state.chunkPaths.length}/${total}`);
       }
       await this._finalizeFile(state);
     };
@@ -432,8 +490,7 @@ class TTSJob {
       // → ถ้าไม่ check ตรงนี้ จะ emit WORK ทับ DONE → UI ติดที่ WORK ตลอด
       if (state.finalized || this.cancelled) return;
       const chunkPath = state.chunkPaths[idx];
-      const exists = fs.existsSync(chunkPath) && fs.statSync(chunkPath).size > 1024;
-      if (!exists) {
+      if (!isUsableChunk(chunkPath)) {
         let ok = false;
         try {
           await fileSem.run(() => totalLimiter.run(() => this._fetchWithRetry(state.chunks[idx], chunkPath, fetchFn, this.options.retries || 6)));
@@ -441,8 +498,9 @@ class TTSJob {
           if (this.serviceKey !== 'rv') noteVoiceResult(true);
           state.fetchedThisRun = (state.fetchedThisRun || 0) + 1;
         } catch (err) {
+          if (this.cancelled) return; // กดหยุด: ไม่ใช่ความล้มเหลว ท่อนที่ได้แล้วเก็บไว้ทำต่อ
           lastFetchError = err && err.message;
-          if (!this.cancelled && this.serviceKey !== 'rv') noteVoiceResult(false);
+          if (this.serviceKey !== 'rv') noteVoiceResult(false);
           if (state.finalized) return; // กัน emit หลัง finalize
           failedChunks.push(idx);
           state.remaining -= 1;
@@ -473,6 +531,12 @@ class TTSJob {
 
   async run() {
     if (!ENGINES[this.serviceKey]) throw new Error(`unknown service: ${this.serviceKey}`);
+    const names = new Set();
+    for (const f of this.files) {
+      const name = path.basename(f, path.extname(f)).toLowerCase();
+      if (names.has(name)) throw new UserFixError(`มีไฟล์ชื่อซ้ำกัน: ${path.basename(f)} ไฟล์เสียงจะทับกัน แยกทำทีละชุดคนละโฟลเดอร์ผลลัพธ์`);
+      names.add(name);
+    }
     // อ่านค่าเสียงจาก INKOS ครั้งเดียวตอนเริ่มงาน ไม่เปลี่ยนกลางเรื่อง · ช่องที่ปิดอยู่ = ใช้ช่องสำรองที่เปิดและเสียงเดียวกัน
     const voiceConfig = this.options.voiceConfig || getVoiceConfig();
     const requested = this.serviceKey;
@@ -487,7 +551,7 @@ class TTSJob {
     const channelConfig = voiceConfig.channels[this.serviceKey] || null;
     const eng = ENGINES[this.serviceKey];
     const splitFn = buildSplitter(this.serviceKey, this.options, channelConfig);
-    const fetchFn = buildFetchFn(this.serviceKey, this.options, channelConfig);
+    const fetchFn = buildFetchFn(this.serviceKey, this.options, channelConfig, this._abort.signal);
 
     const batchSize = safeInt(this.options.batchSize, eng.DEFAULT_BATCH_SIZE);
     const connsPerFile = safeInt(this.options.connectionsPerFile, eng.DEFAULT_CONNECTIONS_PER_FILE);
@@ -496,13 +560,6 @@ class TTSJob {
     fs.mkdirSync(this.options.outputDir, { recursive: true });
 
     this.log('info', `[plan] service=${this.serviceKey} batch=${batchSize} conn/file=${connsPerFile} total=${totalConn}`);
-
-    const fileStates = [];
-    for (const f of this.files) {
-      if (this.cancelled) break;
-      const s = await this._prepareFile(f, splitFn);
-      if (s) fileStates.push(s);
-    }
 
     // failThreshold=2 → shrink เร็วขึ้นเมื่อโดน throttle
     // recoverThreshold=15 → ค่อย ๆ คืนเพดานช้า ๆ ป้องกัน oscillate
@@ -518,8 +575,18 @@ class TTSJob {
     this._activeLimiters.add(fileSlot);
 
     try {
-      await Promise.all(fileStates.map((state) => fileSlot.run(() => this._synthOneFile(state, fetchFn, connsPerFile, totalLimiter))));
+      const fileStates = [];
+      for (const f of this.files) {
+        if (this.cancelled) break;
+        const s = await this._prepareFile(f, splitFn);
+        if (s) fileStates.push(s);
+      }
+      await Promise.all(fileStates.map((state) => fileSlot
+        .run(() => this._synthOneFile(state, fetchFn, connsPerFile, totalLimiter))
+        .catch((err) => { if (!this.cancelled) throw err; }))); // กดหยุดตอนยังรอคิว = จบปกติ ไม่ใช่ error
     } finally {
+      for (const dir of this._workdirs) releaseWorkdir(dir);
+      for (const key of this._outputs) activeOutputs.delete(key);
       this._activeLimiters.delete(totalLimiter);
       this._activeLimiters.delete(fileSlot);
       // ไม่ sweep chunks ทิ้ง — เก็บไว้เป็น cache เพื่อ resume เมื่อรันซ้ำ

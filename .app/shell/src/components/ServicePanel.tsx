@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useStore } from '@/state/store';
 import { getService, buildOptionsFromFields } from '@/lib/services';
-import type { ServiceKey, TtsEvent, ProgStatus } from '@/types/inktts';
+import type { ServiceKey } from '@/types/inktts';
 import { FieldRenderer, Spinbox } from './FieldRenderer';
 import { FileRow } from './FileRow';
 import { Codicon } from '@/ui/Codicon';
@@ -38,73 +38,6 @@ export function ServicePanel({ serviceKey }: Props) {
   const [confirmReset, setConfirmReset] = useState<null | { deleteAudio: boolean }>(null);
   const [resetBusy, setResetBusy] = useState(false);
 
-  useEffect(() => {
-    // อ่าน jobId ผ่าน getState ทุกครั้งที่ event เข้า — ไม่ใช่จาก closure
-    // เหตุผล: ตอน job เริ่ม runner emit event sync ก่อน IPC reply กลับมาที่ renderer
-    //         ถ้า capture จาก closure จะได้ค่าเก่า (null) → filter ทิ้ง event "SKIP" ของไฟล์
-    //         ที่ output เสร็จไว้แล้ว → row ติด PENDING ตลอด (อาการ "ค้าง 3000+ วิ")
-    //         renderer ตอนนี้ pre-set state.jobId ก่อนยิง IPC → getState ได้ค่าใหม่ทัน
-    const off = window.inktts.tts.onEvent((evt: TtsEvent) => {
-      const currentJobId = useStore.getState().services[serviceKey].jobId;
-      if (evt.jobId !== currentJobId) return;
-      if (evt.type === 'start') {
-        // Runner just acquired a slot for this file — start the actual timer
-        patchRow(serviceKey, evt.fileBase, { startTime: Date.now(), endTime: undefined });
-      } else if (evt.type === 'prog') {
-        const base = evt.fileBase;
-        const cur = useStore.getState().services[serviceKey].rowsByBase[base];
-        const isFinal = ['DONE', 'FAIL', 'FFMPEG_FAIL', 'SKIP', 'EMPTY'].includes(evt.status);
-        const isErrorStatus = evt.status === 'FAIL' || evt.status === 'FFMPEG_FAIL';
-        // details = structured diagnostic (ffmpeg argv/stderr/path) — UI โชว์ใน FileRow expand
-        const errorPatch = isErrorStatus
-          ? {
-              error: evt.error || 'ไม่ทราบสาเหตุ (ไม่มีข้อความ error จาก backend)',
-              details: evt.details,
-            }
-          : (evt.status === 'WORK' || evt.status === 'PENDING' ? { error: undefined, details: undefined } : {});
-        if (cur == null) {
-          upsertRow(serviceKey, {
-            base, status: evt.status as ProgStatus, done: evt.done, total: evt.total,
-            startTime: null,
-            ...(isFinal ? { endTime: Date.now() } : {}),
-            ...errorPatch,
-          });
-        } else {
-          patchRow(serviceKey, base, {
-            status: evt.status, done: evt.done, total: evt.total,
-            ...(isFinal ? { endTime: Date.now() } : {}),
-            ...errorPatch,
-          });
-        }
-      } else if (evt.type === 'limit') {
-        updateService(serviceKey, { limitInfo: { kind: evt.kind, old: evt.old, new: evt.new, initial: evt.initial } });
-      } else if (evt.type === 'done') {
-        updateService(serviceKey, { jobId: null, endTime: Date.now(), cancelled: !!evt.cancelled });
-        const fail = evt.stats?.filesFailed ?? 0;
-        const ok = evt.stats?.filesDone ?? 0;
-        const skip = evt.stats?.filesSkipped ?? 0;
-        if (fail > 0) {
-          setStatus({ kind: 'fail', message: `เสร็จพร้อมความผิดพลาด, สำเร็จ ${ok}, ล้มเหลว ${fail}, ข้าม ${skip}, ใช้เวลา ${evt.elapsedSec.toFixed(1)} วินาที` });
-          // สร้าง details จาก rows ที่ fail (top 10) — ใส่ใน inbox ให้ user copy
-          const failedRows = useStore.getState().services[serviceKey].rows
-            .filter((r) => r.status === 'FAIL' || r.status === 'FFMPEG_FAIL');
-          const detailLines = failedRows.slice(0, 10).map((r) => `- ${r.base} [${r.status}] ${r.error || '(no message)'}`);
-          if (failedRows.length > 10) detailLines.push(`...และอีก ${failedRows.length - 10} ไฟล์`);
-          reportError({
-            source: `${serviceKey.toUpperCase()} TTS`,
-            message: `${fail} จาก ${ok + fail + skip} ไฟล์ล้มเหลว`,
-            details: detailLines.join('\n'),
-          });
-        } else setStatus({ kind: 'ok', message: `สำเร็จ ${ok} ไฟล์, ข้าม ${skip}, ใช้เวลา ${evt.elapsedSec.toFixed(1)} วินาที` });
-      } else if (evt.type === 'error') {
-        updateService(serviceKey, { jobId: null });
-        setStatus({ kind: 'fail', message: `ผิดพลาด: ${evt.message}` });
-        // ไม่ต้องเรียก reportError ที่นี่ — App.tsx ดักจาก global handler แล้ว (ไม่ซ้ำ)
-      }
-    });
-    return off;
-  }, [serviceKey]);
-
   const resolvedFiles = useMemo(() => {
     if (state.selectedFiles.length) return state.selectedFiles;
     return globFiles;
@@ -138,31 +71,15 @@ export function ServicePanel({ serviceKey }: Props) {
     updateService(serviceKey, { presetIdx: idx, batch: p.batch, conn: p.conn });
   };
 
-  // เมื่อ user เปลี่ยน input files หลังจาก run เสร็จ → ล้าง rows ของ run เดิม + ลบ chunks
-  // กัน cache aliasing (ไฟล์ใหม่ชื่อเดียวกับเก่า → chunks เก่าค้างใน _cache → เสียงเพี้ยน)
-  // ไม่ทำงานถ้ายัง running อยู่ — user ห้ามแตะ state ระหว่างรัน
-  const maybeClearStaleRun = async (clearChunks: boolean) => {
-    if (state.jobId) return; // running — ห้ามล้าง
-    const hadPriorRun = state.rows.length > 0 || state.lastRunFiles.length > 0;
-    if (!hadPriorRun) return;
-    if (clearChunks) {
-      // ลบ chunks เฉพาะ bases ของ run เดิม — เร็วกว่าและไม่กระทบไฟล์อื่นใน service
-      const bases = state.lastRunFiles.map((f) => f.split(/[\\/]/).pop()!.replace(/\.[^.]+$/, ''));
-      try { await window.inktts.cache.clearFiles(serviceKey, bases); } catch { /* noop */ }
-    }
-  };
-
   const browseFolder = async () => {
     const dir = await window.inktts.fs.chooseFolder({ defaultPath: inputDir, title: 'เลือกโฟลเดอร์' });
     if (!dir) return;
-    await maybeClearStaleRun(true);
     resetAll(serviceKey);
     updateService(serviceKey, { pattern: dir, selectedFiles: [] });
   };
   const browseFiles = async () => {
     const files = await window.inktts.fs.chooseFiles({ defaultPath: inputDir, title: 'เลือกไฟล์' });
     if (!files.length) return;
-    await maybeClearStaleRun(true);
     resetAll(serviceKey);
     updateService(serviceKey, { selectedFiles: files, pattern: '' });
   };
@@ -172,25 +89,35 @@ export function ServicePanel({ serviceKey }: Props) {
   const overCap = totalConn > svc.maxTotal;
 
   const onStart = async () => {
-    if (!effectiveFiles.length) {
+    resetRun(serviceKey);
+    // ตั้ง jobId ก่อนทุกอย่าง: กดเริ่มซ้ำไม่ได้ และเหตุการณ์แรกจาก runner หาเจ้าของเจอ
+    const localJobId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    updateService(serviceKey, { jobId: localJobId, startTime: Date.now() });
+    // โหมดโฟลเดอร์: อ่านรายชื่อใหม่ทุกครั้ง ตอนที่เพิ่งใส่เพิ่มต้องได้ทำด้วย
+    let files = effectiveFiles;
+    if (!state.selectedFiles.length && state.pattern) {
+      const list = await window.inktts.fs.listGlob(state.pattern);
+      setGlobFiles(list);
+      if (useStore.getState().services[serviceKey].jobId !== localJobId) return; // กดหยุดระหว่างอ่านรายชื่อ
+      files = state.limitAll ? list : list.slice(0, state.limitN);
+    }
+    if (!files.length) {
+      updateService(serviceKey, { jobId: null, startTime: null });
       setStatus({ kind: 'warn', message: 'ไม่มีไฟล์ให้แปลง' });
       return;
     }
-    resetRun(serviceKey);
-    effectiveFiles.forEach((f) => {
+    files.forEach((f) => {
       const base = f.split(/[\\/]/).pop()!.replace(/\.[^.]+$/, '');
       upsertRow(serviceKey, { base, status: 'PENDING', done: 0, total: 1, startTime: null });
     });
-    // pre-set jobId ก่อนยิง IPC → runner emit event ช่วง sync prelude (log+SKIP/PENDING ไฟล์แรก)
-    // จะ match jobId ทันที ไม่หล่นในช่วงระหว่าง IPC reply กับ React setState
-    const localJobId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    updateService(serviceKey, { jobId: localJobId, startTime: Date.now(), lastRunFiles: effectiveFiles });
+    updateService(serviceKey, { lastRunFiles: files });
     const opts = buildOptionsFromFields(svc, state.fieldValues);
     // ส่ง outputDir override (ถ้า user เลือกเอง) → runner ใช้แทน default
     // (runner: const outputDir = options?.outputDir || path.join(getOutputDir(), <service-subdir>))
+    setStatus({ kind: 'run', message: `กำลังแปลง ${svc.name} ${files.length} ไฟล์` });
     const result = await window.inktts.tts.start({
       service: serviceKey,
-      files: effectiveFiles,
+      files,
       options: {
         ...opts,
         batchSize: state.batch,
@@ -203,9 +130,7 @@ export function ServicePanel({ serviceKey }: Props) {
       updateService(serviceKey, { jobId: null });
       setStatus({ kind: 'fail', message: result.error || 'เริ่มงานไม่สำเร็จ' });
       reportError({ source: `${serviceKey.toUpperCase()} TTS`, message: 'เริ่มงานไม่สำเร็จ', details: result.error });
-      return;
     }
-    setStatus({ kind: 'run', message: `กำลังแปลง ${svc.name}, ${effectiveFiles.length} ไฟล์` });
   };
 
   const onRetryFailed = async () => {
@@ -221,7 +146,7 @@ export function ServicePanel({ serviceKey }: Props) {
       return failedBases.has(base);
     });
     if (!retryFiles.length) {
-      setStatus({ kind: 'warn', message: 'ไม่พบที่อยู่ไฟล์เดิม — กรุณากด "เริ่มแปลงเสียง" อีกครั้ง' });
+      setStatus({ kind: 'warn', message: 'ไม่พบที่อยู่ไฟล์เดิม กรุณากด "เริ่มแปลงเสียง" อีกครั้ง' });
       return;
     }
     // reset the failed rows to PENDING; keep DONE/SKIP rows intact
@@ -230,8 +155,9 @@ export function ServicePanel({ serviceKey }: Props) {
     });
     // pre-set jobId เหมือน onStart — กัน event หล่นช่วง sync prelude
     const localJobId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    updateService(serviceKey, { jobId: localJobId, startTime: Date.now() });
+    updateService(serviceKey, { jobId: localJobId, startTime: Date.now(), endTime: null });
     const opts = buildOptionsFromFields(svc, state.fieldValues);
+    setStatus({ kind: 'run', message: `กำลังลองใหม่ ${retryFiles.length} ไฟล์ที่ล้มเหลว` });
     const result = await window.inktts.tts.start({
       service: serviceKey,
       files: retryFiles,
@@ -247,16 +173,15 @@ export function ServicePanel({ serviceKey }: Props) {
       updateService(serviceKey, { jobId: null });
       setStatus({ kind: 'fail', message: result.error || 'ลองใหม่ไม่สำเร็จ' });
       reportError({ source: `${serviceKey.toUpperCase()} TTS`, message: 'ลองใหม่ไม่สำเร็จ', details: result.error });
-      return;
     }
-    setStatus({ kind: 'run', message: `กำลังลองใหม่ ${retryFiles.length} ไฟล์ที่ล้มเหลว` });
   };
 
   const onStop = async () => {
     if (!state.jobId) return;
-    await window.inktts.tts.cancel(state.jobId);
-    updateService(serviceKey, { cancelled: true });
-    setStatus({ kind: 'warn', message: 'กำลังหยุดงาน — รอชิ้นที่กำลังทำให้จบก่อน' });
+    // ตั้งข้อความก่อนสั่ง: งานหยุดทันที ข้อความ "หยุดแล้ว" มาถึงก่อนคำสั่งตอบกลับ
+    setStatus({ kind: 'warn', message: 'กำลังหยุดงาน' });
+    const r = await window.inktts.tts.cancel(state.jobId);
+    if (!r.ok) updateService(serviceKey, { jobId: null }); // ไม่มีงานนี้แล้ว อย่าให้ปุ่มค้าง
   };
 
   // เก็บ basenames + path output ที่ "จะถูกล้าง" ตอน "เริ่มใหม่"
@@ -295,9 +220,9 @@ export function ServicePanel({ serviceKey }: Props) {
       resetAll(serviceKey);
       setConfirmReset(null);
       const parts: string[] = ['เริ่มใหม่เรียบร้อย'];
-      if (cacheResult.ok && cacheResult.bytesFreed > 0) parts.push(`ลบ chunks ${formatBytes(cacheResult.bytesFreed)}`);
+      if (cacheResult.ok && cacheResult.bytesFreed > 0) parts.push(`ลบเสียงที่ทำค้างไว้ ${formatBytes(cacheResult.bytesFreed)}`);
       if (opts.deleteAudio) parts.push(`ลบไฟล์เสียง ${deleted} ไฟล์${outBytes ? ` (${formatBytes(outBytes)})` : ''}`);
-      setStatus({ kind: 'ok', message: parts.join(', ') });
+      setStatus({ kind: 'ok', message: parts.join(' ') });
     } finally {
       setResetBusy(false);
     }
@@ -402,7 +327,7 @@ export function ServicePanel({ serviceKey }: Props) {
       const r = await window.inktts.app.copyToClipboard(text);
       if (r.ok) {
         setCopyState('ok');
-        setStatus({ kind: 'ok', message: `คัดลอกรายงาน ${text.length} ตัวอักษรเรียบร้อย — วางเพื่อส่งให้แอดมิน` });
+        setStatus({ kind: 'ok', message: `คัดลอกรายงาน ${text.length} ตัวอักษรเรียบร้อย วางเพื่อส่งให้แอดมิน` });
       } else {
         setCopyState('fail');
         setStatus({ kind: 'fail', message: `คัดลอกไม่สำเร็จ: ${r.error}` });
@@ -464,11 +389,11 @@ export function ServicePanel({ serviceKey }: Props) {
         {/* Input file selection */}
         <AppCard title="ไฟล์ที่จะแปลง" bodyClassName="space-y-3">
           <div className="flex flex-wrap items-center gap-2">
-            <AppButton tone="zinc" variant="chrome" onClick={browseFolder}>
+            <AppButton tone="zinc" variant="chrome" onClick={browseFolder} disabled={running}>
               <Codicon name="folder" size={13} />
               เลือกโฟลเดอร์
             </AppButton>
-            <AppButton tone="zinc" variant="chrome" onClick={browseFiles}>
+            <AppButton tone="zinc" variant="chrome" onClick={browseFiles} disabled={running}>
               <Codicon name="files" size={13} />
               เลือกไฟล์ (เลือกได้หลาย)
             </AppButton>
@@ -626,7 +551,7 @@ export function ServicePanel({ serviceKey }: Props) {
               variant="flat"
               disabled={running || resetBusy || (state.rows.length === 0 && state.selectedFiles.length === 0 && !state.pattern)}
               onClick={() => setConfirmReset({ deleteAudio: false })}
-              title="ล้าง rows + ลบ chunks cache ของบริการนี้ (เลือกลบไฟล์เสียงเก่าด้วยได้)"
+              title="ล้างรายการและเสียงที่ทำค้างไว้ของบริการนี้ เลือกลบไฟล์เสียงเก่าด้วยได้"
             >
               <Codicon name="clear-all" size={15} />
               เริ่มใหม่
@@ -647,7 +572,7 @@ export function ServicePanel({ serviceKey }: Props) {
               </div>
               <ul className="text-[12px] text-vscode-fg-dim list-disc pl-5 space-y-0.5">
                 <li>ล้างรายการไฟล์ที่เลือก + ตารางความคืบหน้า</li>
-                <li>ลบ chunks cache ทั้งหมดของบริการ <span className="text-vscode-fg">{svc.name}</span></li>
+                <li>ลบเสียงที่ทำค้างไว้ทั้งหมดของบริการ <span className="text-vscode-fg">{svc.name}</span></li>
                 {confirmReset.deleteAudio && (
                   <li className="text-vscode-error">
                     ลบไฟล์เสียง .m4a ของไฟล์ที่รันไปแล้ว ({computeResetTargets().length} ไฟล์) ใน {effectiveOutputDir}
@@ -686,7 +611,7 @@ export function ServicePanel({ serviceKey }: Props) {
         <div className="bg-vscode-surface border border-vscode-border rounded-sm px-4 py-3 flex flex-wrap items-center gap-x-5 gap-y-1.5">
           <div className="text-[14px] font-semibold text-vscode-fg-bright">
             {state.rows.length === 0 ? 'พร้อมเริ่มงาน' :
-              `ทั้งหมด ${state.rows.length}, สำเร็จ ${stats.ok}, ล้มเหลว ${stats.fail}, รอ ${state.rows.length - stats.finished - stats.skip}, ข้าม ${stats.skip}`}
+              `ทั้งหมด ${state.rows.length} สำเร็จ ${stats.ok} ล้มเหลว ${stats.fail} ${running ? 'รอ' : 'ยังไม่ทำ'} ${state.rows.length - stats.finished - stats.skip} ข้าม ${stats.skip}`}
           </div>
           {(running || stats.elapsed > 0) && (
             <div className="text-[12px] text-vscode-fg-dim inline-flex items-center gap-1.5" title={`ใช้เวลา ${formatDuration(stats.elapsed * 1000)}`}>

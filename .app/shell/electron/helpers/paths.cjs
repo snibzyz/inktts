@@ -40,7 +40,7 @@ function getOutputDir() {
 }
 
 // Shared cache root — ทุก instance แชร์กัน
-// chunks อยู่ที่ cache/<service>/<base>/<idx>.mp3 → resume ข้าม session ได้
+// chunks อยู่ที่ cache/<service>/<base>/<ลายนิ้วมือของข้อความและเสียง>/<idx>.mp3 → resume ข้าม session ได้
 // 2 instance เขียน chunk เดียวกัน → ใช้ temp file + atomic rename กัน collision
 function getCacheRoot() {
   return ensureDir(path.join(app.getPath('userData'), 'cache'));
@@ -69,14 +69,42 @@ function getCacheSize() {
   return total;
 }
 
+// โฟลเดอร์ท่อนเสียงที่งานกำลังใช้อยู่ — ทุกปุ่มล้างแคชต้องข้าม
+// (ล้างแคชหน้าหนึ่งขณะอีกหน้ากำลังทำ = ท่อนหาย ไฟล์ที่ออกมาเสียงขาดครึ่งตอน)
+// นับจำนวนงาน: ข้อความและเสียงเดียวกันสองงาน (หน้าบริการกับคิว) ใช้โฟลเดอร์เดียวกันได้
+const activeWorkdirs = new Map();
+const dirKey = (dir) => path.resolve(dir).toLowerCase(); // Windows และ Mac ถือว่า Ep1 กับ ep1 คือที่เดียวกัน
+function holdWorkdir(dir) {
+  const p = dirKey(dir);
+  activeWorkdirs.set(p, (activeWorkdirs.get(p) || 0) + 1);
+}
+function releaseWorkdir(dir) {
+  const p = dirKey(dir);
+  const n = (activeWorkdirs.get(p) || 0) - 1;
+  if (n > 0) activeWorkdirs.set(p, n);
+  else activeWorkdirs.delete(p);
+}
+
+// ลบทั้งต้นไม้ยกเว้นโฟลเดอร์ที่งานใช้อยู่ · คืนจำนวนไบต์ที่ลบ
+function removeTree(target) {
+  const p = path.resolve(target);
+  if (activeWorkdirs.has(dirKey(p))) return 0;
+  let st;
+  try { st = fs.statSync(p); } catch { return 0; }
+  if (!st.isDirectory()) {
+    try { fs.unlinkSync(p); return st.size; } catch { return 0; }
+  }
+  let freed = 0;
+  for (const ent of fs.readdirSync(p)) freed += removeTree(path.join(p, ent));
+  try { fs.rmdirSync(p); } catch { /* ยังมีงานใช้อยู่ข้างใน */ }
+  return freed;
+}
+
 // ลบ cache ทั้งหมด — เรียกจากปุ่ม "Clear Cache" ใน Settings
 function clearCache() {
-  const root = getCacheRoot();
   try {
-    const entries = fs.readdirSync(root);
-    for (const ent of entries) {
-      try { fs.rmSync(path.join(root, ent), { recursive: true, force: true }); } catch { /* noop */ }
-    }
+    removeTree(getCacheRoot());
+    getCacheRoot(); // สร้างโฟลเดอร์เปล่ากลับมา
     return true;
   } catch { return false; }
 }
@@ -85,30 +113,14 @@ function clearCache() {
 // หรือจากปุ่ม per-service ในหน้า Settings
 function clearServiceCache(service) {
   if (!service || typeof service !== 'string') return { ok: false, error: 'service required', bytesFreed: 0 };
-  const dir = path.join(getCacheRoot(), service);
-  let bytesFreed = 0;
   try {
-    if (!fs.existsSync(dir)) return { ok: true, bytesFreed: 0 };
-    // คำนวณ size ก่อนลบ — ใช้บอก user ว่าเคลียร์ไปเท่าไหร่
-    const walk = (p) => {
-      let st;
-      try { st = fs.statSync(p); } catch { return; }
-      if (st.isFile()) { bytesFreed += st.size; return; }
-      if (!st.isDirectory()) return;
-      let entries;
-      try { entries = fs.readdirSync(p); } catch { return; }
-      for (const ent of entries) walk(path.join(p, ent));
-    };
-    walk(dir);
-    fs.rmSync(dir, { recursive: true, force: true });
-    return { ok: true, bytesFreed };
+    return { ok: true, bytesFreed: removeTree(path.join(getCacheRoot(), service)) };
   } catch (err) {
-    return { ok: false, error: err && err.message, bytesFreed };
+    return { ok: false, error: err && err.message, bytesFreed: 0 };
   }
 }
 
-// ลบ chunks ของไฟล์เฉพาะ (รายชื่อ base) — เผื่ออนาคต UI อยากเลือก granularity
-// สำหรับตอนนี้ ServicePanel ใช้ clearServiceCache (เคลียร์ทั้ง service) เป็นหลัก
+// ลบ chunks ของไฟล์เฉพาะ (รายชื่อ base)
 function clearFileChunks(service, bases) {
   if (!service || !Array.isArray(bases)) return { ok: false, error: 'service+bases required', bytesFreed: 0 };
   const baseDir = path.join(getCacheRoot(), service);
@@ -117,23 +129,7 @@ function clearFileChunks(service, bases) {
     if (!base || typeof base !== 'string') continue;
     // กัน path traversal: base ต้องเป็นชื่อไฟล์เดี่ยว ไม่มี / \ ..
     if (base.includes('/') || base.includes('\\') || base.includes('..')) continue;
-    const p = path.join(baseDir, base);
-    try {
-      const st = fs.statSync(p);
-      if (st.isDirectory()) {
-        const walk = (q) => {
-          let s;
-          try { s = fs.statSync(q); } catch { return; }
-          if (s.isFile()) { bytesFreed += s.size; return; }
-          if (!s.isDirectory()) return;
-          let entries;
-          try { entries = fs.readdirSync(q); } catch { return; }
-          for (const ent of entries) walk(path.join(q, ent));
-        };
-        walk(p);
-        fs.rmSync(p, { recursive: true, force: true });
-      }
-    } catch { /* base dir ไม่มี — ข้าม */ }
+    try { bytesFreed += removeTree(path.join(baseDir, base)); } catch { /* ข้าม */ }
   }
   return { ok: true, bytesFreed };
 }
@@ -374,6 +370,9 @@ module.exports = {
   clearCache,
   clearServiceCache,
   clearFileChunks,
+  removeTree,
+  holdWorkdir,
+  releaseWorkdir,
   getFfmpegPath,
   getFfmpegPathDiagnostic,
   verifyFfmpeg,

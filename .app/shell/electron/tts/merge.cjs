@@ -7,7 +7,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { ffmpegConcat, ffmpegConcatCopy, canCopyConcat, EXPORT_KBPS } = require('./ffmpeg.cjs');
+const { ffmpegConcat, ffmpegConcatCopy, brokenSources, canCopyConcat, EXPORT_KBPS } = require('./ffmpeg.cjs');
 // natural sort — "ตอน 2" ต้องมาก่อน "ตอน 10" (string sort ปกติจะได้ 10 ก่อน 2)
 const { compareNatural } = require('../helpers/naturalSort.cjs');
 
@@ -44,9 +44,8 @@ function readChapters(files) {
     const seen = new Set(rows.filter((r) => r.nums[c]).map((r) => Number(r.nums[c][0]))).size;
     if (seen > distinct) { column = c; distinct = seen; }
   }
-  if (column < 0 || distinct < files.length * 0.9) {
-    return { numbered: false, unnumbered: [], items: files.map((name, i) => ({ name, from: i + 1, to: i + 1, prefix: '', digits: 0 })) };
-  }
+  const byOrder = { numbered: false, repeated: column >= 0, unnumbered: [], items: files.map((name, i) => ({ name, from: i + 1, to: i + 1, prefix: '', digits: 0 })) };
+  if (column < 0) return byOrder;
   const items = [];
   const unnumbered = [];
   for (const { name, stem, nums } of rows) {
@@ -54,13 +53,21 @@ function readChapters(files) {
     if (!m) { unnumbered.push(name); continue; }
     const from = Number(m[0]);
     const next = nums[column + 1];
-    // เกิน 5000 ตอน = เลขในชื่อตอน ("12-1000000 เหรียญ") ไม่ใช่ช่วง
+    // เลขในชื่อตอนไม่ใช่ช่วง: เกิน 5000 ตอน ("12-1000000 เหรียญ") หรือหลักน้อยกว่าเลขตอน ("001-3 วัน")
     const gap = next && stem.slice(m.index + m[0].length, next.index) === '-' ? Number(next[0]) - from : 0;
-    const isRange = gap > 0 && gap < 5000;
+    const titled = next && stem.slice(next.index + next[0].length).trim() && next[0].length < m[0].length;
+    const isRange = gap > 0 && gap < 5000 && !titled;
     items.push({ name, from, to: isRange ? Number(next[0]) : from, prefix: stem.slice(0, m.index), digits: m[0].length });
   }
-  return { numbered: true, unnumbered, items };
+  // ไฟล์รวมเก่าไม่นับ: มีเลขซ้ำกับไฟล์รายตอนเสมอ ปนเกิน 10% แล้วเคยทำให้ไปนับตามลำดับไฟล์ ได้ผิดตอน
+  const single = items.filter((it) => !isLeftover(it, items));
+  if (new Set(single.map((it) => it.from)).size < (single.length + unnumbered.length) * 0.9) return byOrder;
+  return { numbered: true, repeated: false, unnumbered, items };
 }
+
+// ไฟล์รวมเก่า (001-719) ที่ปนอยู่กับไฟล์ที่สั้นกว่าในช่วงเดียวกัน
+const span = (it) => it.to - it.from;
+const isLeftover = (it, items) => span(it) > 0 && items.some((o) => span(o) < span(it) && o.from <= it.to && o.to >= it.from);
 
 const firstChapter = (items) => items.reduce((n, it) => Math.min(n, it.from), Infinity);
 const lastChapter = (items) => items.reduce((n, it) => Math.max(n, it.to), 0);
@@ -69,7 +76,7 @@ const shortList = (list) => (list.length > 5 ? `${list.slice(0, 5).join(', ')} �
 // เลือกไฟล์ของตอน start..end แล้วแบ่งกลุ่มตามเลขตอน — ไม่แตะดิสก์ (มีเทสต์)
 //   คืน { groups: [{ from, to, files }], warnings } · ไม่มีตอนที่ขอเลย = throw
 function planGroups({ files, start, end, group }) {
-  const { numbered, unnumbered, items: read } = readChapters(files);
+  const { numbered, repeated, unnumbered, items: read } = readChapters(files);
   let items = read;
   let last = end >= start ? end : lastChapter(items); // แก้ตอนเริ่มแล้วลืมแก้ตอนจบ = รวมถึงตอนสุดท้าย
   const inRange = (it) => it.to >= start && it.from <= last;
@@ -87,15 +94,16 @@ function planGroups({ files, start, end, group }) {
     warnings.push(`เลขในชื่อไฟล์ไม่ใช่ตอน ${start}-${end} แต่จำนวนไฟล์เท่ากันพอดี จึงนับ ${files[0]} เป็นตอน ${start} แล้วไล่ตามลำดับ`);
   } else if (unnumbered.length) {
     warnings.push(`ไม่ได้รวม ${unnumbered.length} ไฟล์ที่ชื่อไม่มีเลขตอน: ${shortList(unnumbered)}`);
+  } else if (repeated) {
+    const first = items.find(inRange);
+    warnings.push(`เลขตอนในชื่อไฟล์ซ้ำกันหลายไฟล์ จึงนับตามลำดับไฟล์: ตอน ${first.from} คือ ${first.name}`);
   }
   last = Math.min(last, lastChapter(items));
 
   // ไฟล์รวมเก่า (001-719) ที่ค้างอยู่กับไฟล์รายตอน = ไม่ใช้เลย ต่อให้ตอนที่ขอขาดอยู่
   // ถ้าใช้เติมตอนที่ขาด เสียงทั้ง 719 ตอนจะเข้าไปอยู่ในไฟล์ 601-663
-  const span = (it) => it.to - it.from;
-  const isLeftover = (it) => span(it) > 0 && items.some((o) => span(o) < span(it) && o.from <= it.to && o.to >= it.from);
   const wanted = items.filter(inRange);
-  const leftovers = new Set(wanted.filter(isLeftover));
+  const leftovers = new Set(wanted.filter((it) => isLeftover(it, items)));
   if (leftovers.size) warnings.push(`ไม่ได้รวมไฟล์รวมเก่าที่ปนอยู่กับไฟล์รายตอน: ${shortList([...leftovers].map((it) => it.name))}`);
 
   const owner = new Map(); // ตอน → ไฟล์ของตอนนั้น
@@ -189,7 +197,9 @@ async function mergeGroups({ srcDir, dstDir, outPrefix, prefix, start, end, grou
       // ไฟล์ต้นทางเกินมาตรฐานเว็บ (เช่น ไฟล์จาก INKTTS รุ่นเก่า 128k · ไฟล์จากโปรแกรมอื่น) หรือสเปกไม่ตรงกัน
       // = เข้ารหัสใหม่ 56 kbps โมโน 24 kHz · อยู่ในมาตรฐานทุกไฟล์ = ต่อแบบ copy เหมือนเดิม (เร็ว ไม่เสียคุณภาพ) — 13-11-2026
       const plan = await canCopyConcat(groupFiles);
-      if (plan.copy) {
+      if (plan.unreadable) {
+        result = brokenResult(plan.unreadable);
+      } else if (plan.copy) {
         result = await ffmpegConcatCopy(groupFiles, listPath, outPath);
       } else {
         reencoded = true;
@@ -197,6 +207,10 @@ async function mergeGroups({ srcDir, dstDir, outPrefix, prefix, start, end, grou
         const p = plan.sample && plan.sample.probe;
         log('info', `${outName}: ${why}${p ? ` (${plan.sample.file} ${p.kbps ?? '?'} kbps, ${p.sampleRate} Hz, ${p.channels === 1 ? 'โมโน' : 'สเตอริโอ'})` : ''} → ย่อเป็น ${EXPORT_KBPS} kbps`);
         result = await ffmpegConcat(groupFiles, listPath, outPath, ext, 1.0, { reencode: true });
+      }
+      if (!result.ok && result.details?.reason === 'input-unreadable') {
+        const names = await brokenSources(groupFiles);
+        if (names.length) result = brokenResult(names);
       }
     } catch (err) {
       result = { ok: false, error: err && err.message };
@@ -207,12 +221,16 @@ async function mergeGroups({ srcDir, dstDir, outPrefix, prefix, start, end, grou
       log('ok', `${outName} (${chunk.length} ไฟล์ ตั้งแต่ ${chunk[0]} ถึง ${chunk[chunk.length - 1]}${reencoded ? `, ย่อเป็น ${EXPORT_KBPS} kbps` : ''})`);
       totalGroups += 1;
     } else {
-      log('error', `${outName} failed — ${result.error}`);
+      log('error', `${outName} รวมไม่สำเร็จ: ${result.error}`);
       failed += 1;
     }
   }
   log('info', `merged ${totalGroups} groups, ${failed} failed`);
   return { totalGroups, failed, warnings };
+}
+
+function brokenResult(names) {
+  return { ok: false, error: `ไฟล์เสียงเสียหรือขาดกลางไฟล์: ${shortList(names)} ทำตอนนี้ใหม่แล้วรวมอีกครั้ง` };
 }
 
 module.exports = { mergeGroups, detectAudioFiles, planGroups };

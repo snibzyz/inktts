@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // INKTTS release helper:
 //   1. รับ argv (เช่น 0.2.0) หรือ bump patch อัตโนมัติ
-//   2. แก้ version ใน package.json + .app/shell/package.json
-//   3. commit + tag + push (push tag จะ trigger GitHub Actions release.yml)
+//   2. typecheck + test ต้องผ่าน
+//   3. แก้ version ใน package.json + .app/shell/package.json
+//   4. commit + tag + push (push tag จะ trigger GitHub Actions release.yml)
 //
 // Usage:
 //   pnpm release           → bump patch (1.0.0 → 1.0.1)
@@ -116,6 +117,10 @@ try {
   console.error('ไม่สามารถตรวจ git status:', err.message);
   process.exit(1);
 }
+
+// เทสและ typecheck ต้องผ่านก่อน ไม่ผ่าน = execSync โยน error แล้วหยุดตรงนี้ ยังไม่แตะเลขเวอร์ชัน
+run('pnpm --filter @inktts/desktop-shell typecheck');
+run('pnpm test');
 
 // แก้ version ทุกไฟล์ + verify
 for (const f of FILES) {

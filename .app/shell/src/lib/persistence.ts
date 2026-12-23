@@ -47,7 +47,7 @@ export async function hydrate() {
   }
 
   // view
-  if (s.view && ['edge', 'google', 'rv', 'bing', 'merge', 'settings'].includes(s.view)) {
+  if (s.view && ['edge', 'google', 'rv', 'bing', 'queue', 'merge', 'settings'].includes(s.view)) {
     cur.setView(s.view as any);
   }
 

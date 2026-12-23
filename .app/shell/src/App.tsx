@@ -8,10 +8,12 @@ import { QueuePanel } from '@/components/QueuePanel';
 import { MergePanel } from '@/components/MergePanel';
 import { SettingsPanel } from '@/components/SettingsPanel';
 import { UpdateBanner } from '@/components/UpdateBanner';
+import { StatusBar } from '@/components/StatusBar';
 import { ErrorToast } from '@/components/ErrorToast';
 import { ErrorInbox } from '@/components/ErrorInbox';
 import { hydrate, startAutosave } from '@/lib/persistence';
 import { reportError } from '@/lib/errorBus';
+import { subscribeJobEvents } from '@/lib/jobEvents';
 
 export function App() {
   const view = useStore((s) => s.view);
@@ -89,16 +91,10 @@ export function App() {
     window.addEventListener('error', onWindowErr);
     window.addEventListener('unhandledrejection', onRejection);
 
-    // Global TTS error handler — runner emit 'error' ที่ไหนก็โผล่ toast
-    // (ServicePanel ก็ handle ด้วย แต่ผูกกับ service ปัจจุบัน — global = แม้ user เปลี่ยน view ระหว่างที่ job รัน ก็ยังเห็น)
-    const offTtsEvt = window.inktts.tts.onEvent((evt: any) => {
-      if (evt?.type === 'error') {
-        reportError({ source: 'TTS', message: evt.message || 'TTS job error', details: `jobId: ${evt.jobId}` });
-      }
-    });
+    const offJobs = subscribeJobEvents();
 
     return () => {
-      offAvail(); offProg(); offDone(); offErr(); offTtsEvt();
+      offAvail(); offProg(); offDone(); offErr(); offJobs();
       offQUpdate(); offQLog(); offQNotice();
       window.removeEventListener('error', onWindowErr);
       window.removeEventListener('unhandledrejection', onRejection);
@@ -118,8 +114,9 @@ export function App() {
         {view === 'queue' ? <QueuePanel /> :
          view === 'merge' ? <MergePanel /> :
          view === 'settings' ? <SettingsPanel /> :
-         <ServicePanel serviceKey={view} />}
+         <ServicePanel key={view} serviceKey={view} />}
       </div>
+      <StatusBar />
       <ErrorToast />
       <AnnouncementCard api={window.inktts.announcements} openUrl={(url) => void window.inktts.fs.openExternal(url)} />
       <ErrorInbox />

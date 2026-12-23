@@ -56,6 +56,22 @@ describe('planGroups — เลือกไฟล์ตามเลขตอน'
     expect(warnings).toContain('ไฟล์ 601-663 ขาด 1 ตอนที่ไม่มีไฟล์เสียง: 605');
   });
 
+  it('ไฟล์รวมเก่าปนอยู่มากกว่า 10%: ยังเลือกตามเลขตอน', () => {
+    const merged = range(0, 19).map((i) => `${String(i * 5 + 1).padStart(3, '0')}-${String(i * 5 + 5).padStart(3, '0')}.m4a`);
+    const { groups } = plan([...files(1, 100), ...merged].sort(), 11, 15, 5);
+    expect(groups).toEqual([{ from: 11, to: 15, files: files(11, 15) }]);
+  });
+
+  it('ชื่อตอนขึ้นต้นด้วยเลข ไม่ใช่ช่วงตอน', () => {
+    const list = ['001-3 วัน.m4a', '002.m4a', '003.m4a', '004-1000000 เหรียญ.m4a'];
+    expect(plan(list, 1, 4, 4)).toEqual({ groups: [{ from: 1, to: 4, files: list }], warnings: [] });
+  });
+
+  it('เลขตอนซ้ำกันเยอะ: นับตามลำดับไฟล์ และบอกว่าตอนแรกคือไฟล์ไหน', () => {
+    const list = files(1, 20).flatMap((f) => [f, f.replace('.m4a', ' (1).m4a')]);
+    expect(plan(list, 11, 12, 2).warnings).toEqual(['เลขตอนในชื่อไฟล์ซ้ำกันหลายไฟล์ จึงนับตามลำดับไฟล์: ตอน 11 คือ 0006.m4a']);
+  });
+
   it('ไฟล์ละ 3 ตอน: ไฟล์ที่คร่อมสองกลุ่มอยู่กลุ่มเดียว', () => {
     const list = [1, 4, 7, 10, 13].map((n) => `${n}-${n + 2}.m4a`);
     const { groups, warnings } = plan(list, 1, 15, 5);

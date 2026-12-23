@@ -88,6 +88,9 @@ async function main() {
   const outRenamed = path.join(tmpDir, `${outBase}.txt`);
   fs.copyFileSync(tmpInput, outRenamed);
 
+  // ผลเก่าค้างอยู่ = งานข้าม แล้วเทสผ่านทั้งที่ไม่ได้เรียกบริการเสียงเลย
+  fs.rmSync(path.join(outputDir, `${outBase}.m4a`), { force: true });
+
   const events = [];
   const job = new TTSJob({
     jobId: 'smoke',

@@ -100,12 +100,12 @@ describe('ค่าเทคนิคจาก INKOS', () => {
   })
 })
 
-it('แคชท่อนค้างจากการแบ่งแบบเก่าถูกล้าง แบ่งแบบเดิมใช้ต่อได้', async () => {
+it('แคชท่อนค้างจากการแบ่งแบบเก่าไม่ถูกใช้ แบ่งแบบเดิมใช้ต่อได้', async () => {
   const src = path.join(dir, `vc-${process.pid}.txt`)
   fs.writeFileSync(src, 'บรรทัดหนึ่ง\nบรรทัดสอง')
   const job = new TTSJob({ jobId: 't', serviceKey: 'edge', files: [src], options: { outputDir: dir } })
   const a = await job._prepareFile(src, () => ['ก', 'ข'])
-  fs.writeFileSync(a.chunkPaths[0], Buffer.alloc(2000))
+  fs.writeFileSync(a.chunkPaths[0], Buffer.alloc(2000, 0xff))
   expect((await job._prepareFile(src, () => ['ก', 'ข'])).cachedAtStart).toBe(1)
   expect((await job._prepareFile(src, () => ['กข'])).cachedAtStart).toBe(0)
 })

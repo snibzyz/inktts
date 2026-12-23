@@ -45,6 +45,7 @@ export function QueueItemRow({ item, index, count, onEdit }: {
     ? estimateRemaining(elapsedMs, p.done + p.fail, p.total)
     : null;
 
+  const files = item.inputFiles?.length || 0;
   const running = item.status === 'running' || item.status === 'queued';
   const q = window.inktts.queue;
 
@@ -101,7 +102,7 @@ export function QueueItemRow({ item, index, count, onEdit }: {
 
         {/* paths */}
         <div className="mt-1.5 grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 text-[10.5px] text-vscode-muted">
-          <span className="text-vscode-fg-dim">ต้นทาง</span><span className="truncate font-mono" title={item.inputDir}>{item.inputDir || '—'}</span>
+          <span className="text-vscode-fg-dim">ต้นทาง</span><span className="truncate font-mono" title={files ? item.inputFiles.join('\n') : item.inputDir}>{files ? `เลือก ${files} ไฟล์` : item.inputDir || '—'}</span>
           <span className="text-vscode-fg-dim">ปลายทาง</span><span className="truncate font-mono" title={item.outputDir}>{item.outputDir || '—'}</span>
         </div>
 
@@ -114,7 +115,7 @@ export function QueueItemRow({ item, index, count, onEdit }: {
           {running ? (
             <RowBtn icon="debug-stop" label="หยุด" tone="danger" onClick={() => q.cancel(item.id)} />
           ) : (
-            <RowBtn icon="play" label="เริ่ม" tone="primary" onClick={() => q.start(item.id)} disabled={!item.inputDir || !item.outputDir} />
+            <RowBtn icon="play" label="เริ่ม" tone="primary" onClick={() => q.start(item.id)} disabled={(!item.inputDir && !files) || !item.outputDir} />
           )}
           <RowBtn icon="edit" label="แก้ไข" onClick={() => onEdit(item)} disabled={running} />
           <RowBtn icon="folder-opened" label="โฟลเดอร์" onClick={() => item.outputDir && window.inktts.fs.revealFolder(item.outputDir)} />

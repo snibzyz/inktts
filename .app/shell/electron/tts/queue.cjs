@@ -193,6 +193,8 @@ function onJobEvent(item, evt) {
         recordFileTime(item, evt.fileBase);
       } else if (s === 'FAIL' || s === 'FFMPEG_FAIL') {
         item._failSet.add(evt.fileBase);
+        item._failWhy.set(evt.fileBase, evt.error || 'ไม่ทราบสาเหตุ');
+        logItem(item, 'error', `${evt.fileBase}: ${evt.error || 'ไม่ทราบสาเหตุ'}`);
         item._doneSet.delete(evt.fileBase);
         recordFileTime(item, evt.fileBase);
       }
@@ -244,6 +246,7 @@ async function launch(item) {
   item.throttled = false;
   item._doneSet = item._doneSet || new Set();
   item._failSet = new Set();
+  item._failWhy = new Map();
   item._fileStart = item._fileStart || {};
   if (!item.startedAt) item.startedAt = now(); // ครั้งแรกที่เริ่มรัน (คงไว้ข้าม retry)
   item.endedAt = null;
@@ -264,14 +267,16 @@ async function launch(item) {
 
   let stats = null;
   let cancelled = false;
+  let needsUser = false; // ลองใหม่เองไม่ช่วย ต้องให้ผู้ใช้แก้ก่อน
   try {
     stats = await job.run();
-    cancelled = job.cancelled;
   } catch (err) {
     log.error('job run failed', { itemId: item.id, error: err && err.message });
     item.error = err && err.message;
     logItem(item, 'error', `งานล้มเหลว: ${item.error}`);
+    needsUser = !!(err && err.needsUser);
   } finally {
+    cancelled = job.cancelled;
     itemByJobId.delete(jobId);
     item.jobId = null;
   }
@@ -279,13 +284,14 @@ async function launch(item) {
   // ── completion ──
   if (cancelled) {
     item.progress.current = null;
-    setStatus(item, 'cancelled');
+    if (item.status !== 'queued') setStatus(item, 'cancelled'); // กดเริ่มใหม่ไปแล้ว = คิวไว้ตามเดิม
     finishActive();
     return;
   }
 
   const failCount = stats ? stats.filesFailed : files.length;
-  if (failCount > 0 && item.retryCount < MAX_AUTO_RETRIES) {
+  const canRetry = !needsUser && (!stats || failCount > stats.filesNeedUser);
+  if (canRetry && failCount > 0 && item.retryCount < MAX_AUTO_RETRIES) {
     item.retryCount += 1;
     const backoff = (item.throttled ? THROTTLE_BACKOFF_MS : RETRY_BACKOFF_MS) * item.retryCount;
     logItem(item, 'warn', `ลองใหม่อัตโนมัติรอบ ${item.retryCount}/${MAX_AUTO_RETRIES} (ล้มเหลว ${failCount} ไฟล์) — รอ ${Math.round(backoff / 1000)} วิ`);
@@ -298,8 +304,8 @@ async function launch(item) {
     const r = await sleeper.promise;
     activeRetryCancel = null;
     // ถ้าโดนสั่งยกเลิกระหว่างรอ backoff
-    if (r === 'cancelled' || item.status === 'cancelled') {
-      if (item.status !== 'cancelled') setStatus(item, 'cancelled');
+    if (r === 'cancelled') {
+      if (item.status !== 'queued') setStatus(item, 'cancelled');
       finishActive();
       return;
     }
@@ -307,7 +313,7 @@ async function launch(item) {
   }
 
   if (failCount > 0) {
-    setStatus(item, 'done-with-errors', { error: `ล้มเหลว ${failCount} ไฟล์ (ลองใหม่แล้ว ${item.retryCount} รอบ)` });
+    setStatus(item, 'done-with-errors', { error: firstFileError(item, failCount) });
     emitNotice({ itemId: item.id, kind: 'done-with-errors', message: `"${item.name}" เสร็จแบบมีบางไฟล์ล้มเหลว (${failCount})` });
   } else {
     setStatus(item, 'done', { error: null });
@@ -316,6 +322,13 @@ async function launch(item) {
   item.progress.current = null;
   emitItem(item);
   finishActive();
+}
+
+// ข้อความใต้ชื่อเรื่อง: พลาดกี่ไฟล์ และไฟล์แรกพลาดเพราะอะไร
+function firstFileError(item, failCount) {
+  const [base, why] = [...item._failWhy][0] || [];
+  if (!base) return item.error || `ล้มเหลว ${failCount} ไฟล์`;
+  return `ล้มเหลว ${failCount} ไฟล์ เริ่มที่ ${base}: ${why}`;
 }
 
 function finishActive() {
@@ -331,7 +344,11 @@ function tick() {
   if (activeJob || activeItemId) return; // มีงานรันอยู่ (sequential)
   const next = state.items.find((it) => it.status === 'queued');
   if (!next) return;
-  launch(next);
+  launch(next).catch((err) => { // ไม่ดักไว้ = คิวค้างทั้งแถว
+    log.error('launch failed', { itemId: next.id, error: err && err.message });
+    setStatus(next, 'failed', { error: err && err.message });
+    finishActive();
+  });
 }
 
 // ───────────────────────── public API (เรียกจาก ipc) ─────────────────────────
@@ -349,7 +366,7 @@ function snapshot() {
 
 // ส่งให้ renderer โดยตัด field _doneSet/_failSet (Set serialize ไม่ได้)
 function stripRuntime(it) {
-  const { _doneSet, _failSet, _fileStart, ...rest } = it;
+  const { _doneSet, _failSet, _failWhy, _fileStart, ...rest } = it;
   return rest;
 }
 
@@ -420,7 +437,7 @@ function removeItem(id) {
 }
 
 function clearDone() {
-  state.items = state.items.filter((it) => !TERMINAL_STATUSES.has(it.status));
+  state.items = state.items.filter((it) => it.status !== 'done'); // เรื่องที่พลาดหรือหยุดไว้ยังต้องทำต่อ
   scheduleSave();
   emitSnapshot();
   return { ok: true };

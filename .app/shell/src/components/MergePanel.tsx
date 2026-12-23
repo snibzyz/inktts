@@ -11,32 +11,11 @@ import { reportError } from '@/lib/errorBus';
 export function MergePanel() {
   const merge = useStore((s) => s.merge);
   const setMerge = useStore((s) => s.setMerge);
-  const appendLog = useStore((s) => s.appendMergeLog);
   const resetLog = useStore((s) => s.resetMergeLog);
   const setStatus = useStore((s) => s.setStatus);
   const outputDir = useStore((s) => s.outputDir);
 
   const logRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const offLog = window.inktts.merge.onLog((m) => appendLog(m));
-    const offDone = window.inktts.merge.onDone((r) => {
-      setMerge({ running: false, result: r });
-      if (r.failed) {
-        setStatus({ kind: 'fail', message: `รวมเสร็จ — สำเร็จ ${r.totalGroups} กลุ่ม, ล้มเหลว ${r.failed}` });
-        // เอา log บรรทัด level=error มาเป็น details
-        const errLines = useStore.getState().merge.log.filter((l) => l.level === 'error');
-        reportError({
-          source: 'รวมไฟล์',
-          message: `${r.failed} กลุ่มรวมไม่สำเร็จ (สำเร็จ ${r.totalGroups})`,
-          details: errLines.slice(-10).map((l) => l.message).join('\n') || undefined,
-        });
-      } else if (r.warnings?.length) {
-        setStatus({ kind: 'warn', message: `รวมสำเร็จ ${r.totalGroups} กลุ่ม มี ${r.warnings.length} เรื่องต้องดูในบันทึกการรวม` });
-      } else setStatus({ kind: 'ok', message: `รวมสำเร็จ ${r.totalGroups} กลุ่ม` });
-    });
-    return () => { offLog(); offDone(); };
-  }, []);
 
   useEffect(() => {
     if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
@@ -102,7 +81,7 @@ export function MergePanel() {
     }
     resetLog();
     setMerge({ running: true });
-    setStatus({ kind: 'run', message: 'กำลังรวมไฟล์เสียง...' });
+    setStatus({ kind: 'run', message: 'กำลังรวมไฟล์เสียง' });
     const result = await window.inktts.merge.start({
       srcDir: merge.srcDir,
       dstDir: effectiveDst || `${merge.srcDir}_merged`,
@@ -154,7 +133,7 @@ export function MergePanel() {
               <Codicon name={merge.detected ? 'pass-filled' : 'warning'} size={14} />
               {merge.detected
                 ? merge.detected.numbered === false
-                  ? `พบ ${merge.detected.count} ไฟล์ .${merge.ext} ชื่อไฟล์ไม่มีเลขตอน จึงนับตามลำดับชื่อ`
+                  ? `พบ ${merge.detected.count} ไฟล์ .${merge.ext} ชื่อไม่มีเลขตอนหรือเลขซ้ำกัน จึงนับตามลำดับชื่อ`
                   : `พบ ${merge.detected.count} ไฟล์ .${merge.ext} ตอน ${merge.detected.start} ถึง ${merge.detected.end} เลือกไฟล์ตามเลขตอนในชื่อ`
                 : `ไม่พบไฟล์ .${merge.ext} ในโฟลเดอร์`}
             </div>

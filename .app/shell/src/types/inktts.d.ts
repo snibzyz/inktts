@@ -46,7 +46,7 @@ export interface ServiceDef {
   fields: FieldDef[];
 }
 
-export type ProgStatus = 'PENDING' | 'WORK' | 'DONE' | 'FAIL' | 'FFMPEG_FAIL' | 'SKIP' | 'EMPTY';
+export type ProgStatus = 'PENDING' | 'WORK' | 'DONE' | 'FAIL' | 'FFMPEG_FAIL' | 'SKIP' | 'EMPTY' | 'STOPPED';
 
 export interface TtsProgEvent {
   jobId: string;

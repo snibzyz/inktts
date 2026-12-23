@@ -57,10 +57,18 @@ function fakeFfmpegConcatStub() {
   return require('../tts/runner.cjs');
 }
 
+// วางท่อนเสียงที่ทำเสร็จแล้วในแคชของงานนี้ (โฟลเดอร์แคชตั้งชื่อตามข้อความและเสียง จึงให้ job บอกที่อยู่เอง)
+async function seedCache({ TTSJob: TJ, buildSplitter }, input, options) {
+  const job = new TJ({ jobId: 'seed', serviceKey: 'edge', files: [input], options: { ...options, outputDir: `${options.outputDir}-seed` }, onEvent: () => {} });
+  const st = await job._prepareFile(input, buildSplitter('edge', options, null));
+  for (const p of st.chunkPaths) fs.writeFileSync(p, Buffer.alloc(2048, 0xff));
+}
+
 async function main() {
   // ── CLAIM #1 + #3: cache hits don't poison AdaptiveLimiter ──
   await test('cache-hit chunks do NOT call reportOutcome on AdaptiveLimiter', async () => {
-    const { TTSJob: TJ } = fakeFfmpegConcatStub();
+    const runner = fakeFfmpegConcatStub();
+    const { TTSJob: TJ } = runner;
     const tmpInput = path.join(os.tmpdir(), 'inktts-claims-test', 'in.txt');
     fs.mkdirSync(path.dirname(tmpInput), { recursive: true });
     fs.writeFileSync(tmpInput, 'hello world\nsecond line\nthird line\nfourth line\nfifth line\n', 'utf-8');
@@ -68,11 +76,11 @@ async function main() {
     fs.mkdirSync(outputDir, { recursive: true });
 
     // pre-populate cache: 5 lines → 5 chunks (linesPerChunk=1)
-    const cacheDir = path.join(os.tmpdir(), 'inktts-claims-test', 'cache', 'edge', 'in');
-    fs.mkdirSync(cacheDir, { recursive: true });
-    for (let i = 0; i < 5; i += 1) {
-      fs.writeFileSync(path.join(cacheDir, `${String(i).padStart(6, '0')}.mp3`), Buffer.alloc(2048));
-    }
+    const options = {
+      outputDir, fmt: 'm4a', batchSize: 1, connectionsPerFile: 1, retries: 1,
+      voice: 'th-TH-PremwadeeNeural', rate: '+0%', linesPerChunk: 1,
+    };
+    await seedCache(runner, tmpInput, options);
 
     let reportOutcomeCalls = 0;
     let reportOutcomeFails = 0;
@@ -88,10 +96,7 @@ async function main() {
         jobId: 'cache-test',
         serviceKey: 'edge',
         files: [tmpInput],
-        options: {
-          outputDir, fmt: 'm4a', batchSize: 1, connectionsPerFile: 1, retries: 1,
-          voice: 'th-TH-PremwadeeNeural', rate: '+0%', linesPerChunk: 1,
-        },
+        options,
         onEvent: () => {},
       });
       await job.run();
@@ -101,14 +106,14 @@ async function main() {
       }
     } finally {
       AdaptiveLimiter.prototype.reportOutcome = origReport;
-      fs.rmSync(cacheDir, { recursive: true, force: true });
     }
   });
 
   // ── CLAIM #2: concurrent finalize race ──
   await test('_finalizeFile is called exactly once per file even with concurrent fetchOnes', async () => {
     let finalizeCalls = 0;
-    const { TTSJob: TJ } = fakeFfmpegConcatStub();
+    const runner = fakeFfmpegConcatStub();
+    const { TTSJob: TJ } = runner;
     // wrap _finalizeFile to count
     const origFinalize = TJ.prototype._finalizeFile;
     TJ.prototype._finalizeFile = async function (state) {
@@ -122,21 +127,18 @@ async function main() {
     fs.mkdirSync(outputDir, { recursive: true });
 
     // populate ALL 20 chunks in cache so fetchOne hits cache path (fastest concurrent finish)
-    const cacheDir = path.join(os.tmpdir(), 'inktts-claims-test', 'cache', 'edge', 'in2');
-    fs.mkdirSync(cacheDir, { recursive: true });
-    for (let i = 0; i < 20; i += 1) {
-      fs.writeFileSync(path.join(cacheDir, `${String(i).padStart(6, '0')}.mp3`), Buffer.alloc(2048));
-    }
+    const options = {
+      outputDir, fmt: 'm4a', batchSize: 20, connectionsPerFile: 20, retries: 1,
+      voice: 'th-TH-PremwadeeNeural', rate: '+0%', linesPerChunk: 1,
+    };
+    await seedCache(runner, tmpInput, options);
 
     try {
       const job = new TJ({
         jobId: 'race-test',
         serviceKey: 'edge',
         files: [tmpInput],
-        options: {
-          outputDir, fmt: 'm4a', batchSize: 20, connectionsPerFile: 20, retries: 1,
-          voice: 'th-TH-PremwadeeNeural', rate: '+0%', linesPerChunk: 1,
-        },
+        options,
         onEvent: () => {},
       });
       await job.run();
@@ -145,7 +147,6 @@ async function main() {
       }
     } finally {
       TJ.prototype._finalizeFile = origFinalize;
-      fs.rmSync(cacheDir, { recursive: true, force: true });
     }
   });
 
@@ -224,24 +225,24 @@ async function main() {
       },
     };
     delete require.cache[require.resolve('../tts/runner.cjs')];
-    const { TTSJob: TJ } = require('../tts/runner.cjs');
+    const runner = require('../tts/runner.cjs');
+    const { TTSJob: TJ } = runner;
 
     const tmpInput = path.join(os.tmpdir(), 'inktts-claims-test', 'in3.txt');
     fs.writeFileSync(tmpInput, 'line', 'utf-8');
     const outputDir = path.join(os.tmpdir(), 'inktts-claims-test', 'out3');
-    const cacheDir = path.join(os.tmpdir(), 'inktts-claims-test', 'cache', 'edge', 'in3');
-    fs.mkdirSync(cacheDir, { recursive: true });
-    fs.writeFileSync(path.join(cacheDir, '000000.mp3'), Buffer.alloc(2048));
+    const options = {
+      outputDir, fmt: 'm4a', batchSize: 1, connectionsPerFile: 1, retries: 1,
+      voice: 'x', rate: '+0%', linesPerChunk: 1,
+    };
+    await seedCache(runner, tmpInput, options);
 
     let ffmpegFailEvent = null;
     const job = new TJ({
       jobId: 'err-test',
       serviceKey: 'edge',
       files: [tmpInput],
-      options: {
-        outputDir, fmt: 'm4a', batchSize: 1, connectionsPerFile: 1, retries: 1,
-        voice: 'x', rate: '+0%', linesPerChunk: 1,
-      },
+      options,
       onEvent: (evt) => {
         if (evt.type === 'prog' && evt.status === 'FFMPEG_FAIL') ffmpegFailEvent = evt;
       },
